@@ -1,0 +1,1 @@
+export{t as confirm}from"./routes-B_JFclr5.js";
