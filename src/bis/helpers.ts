@@ -248,12 +248,61 @@ export function doctorsInClinic(db: DB, clinicId: string) {
 
 export function doctorsInDept(db: DB, deptId: string) {
   const ids = new Set(
-    db.users.filter((u) => u.active && u.role === "lijecnik" && u.departmentIds.includes(deptId)).map((u) => u.employeeId),
+    db.users.filter((u) => u.active && u.role === "lijecnik" && (u.departmentIds ?? []).includes(deptId)).map((u) => u.employeeId),
   );
   for (const e of db.employees) {
-    if (e.active && e.profession === "liječnik" && e.departmentId === deptId) ids.add(e.id);
+    const depts = e.departmentIds?.length ? e.departmentIds : [e.departmentId];
+    if (e.active && e.profession === "liječnik" && depts.includes(deptId)) ids.add(e.id);
   }
   return db.employees.filter((e) => ids.has(e.id));
+}
+
+export function specialtyGenitive(clinicName: string) {
+  const low = clinicName.toLowerCase();
+  const hit = low.match(/([a-zčćžšđ]+ologija)/);
+  let stem = hit ? hit[1]!.replace(/ologija$/, "olog") : "";
+  if (!stem) {
+    stem = low
+      .replace(/ambulanta|odjel|pedijatrijsk[ae]|dječj[ae]|djecj[ae]/g, "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .pop() || "specijalist";
+  }
+  if (stem.endsWith("log")) return `${stem}a`;
+  if (stem.endsWith("a")) return stem;
+  return `${stem}a`;
+}
+
+export function freshInsuranceNo(used: Set<string>) {
+  for (let i = 0; i < 300; i++) {
+    const mid = String(Math.floor(Math.random() * 100)).padStart(2, "0");
+    const tail = String(Math.floor(Math.random() * 1000)).padStart(3, "0");
+    const n = `038-5${mid}-${tail}`;
+    if (!used.has(n)) return n;
+  }
+  const n = `038-5${String(Date.now() % 100).padStart(2, "0")}-${String((Date.now() / 1000) % 1000).padStart(3, "0")}`;
+  return used.has(n) ? `${n.slice(0, -1)}${(Date.now() % 9)}` : n;
+}
+
+export function freshProtocol(used: Set<string>, year = new Date().getFullYear()) {
+  const yy = String(year).slice(-2);
+  for (let i = 0; i < 400; i++) {
+    const n = `${String(Math.floor(Math.random() * 10000)).padStart(4, "0")}/${yy}`;
+    if (!used.has(n)) return n;
+  }
+  let seq = used.size + 1;
+  while (used.has(`${String(seq).padStart(4, "0")}/${yy}`)) seq++;
+  return `${String(seq).padStart(4, "0")}/${yy}`;
+}
+
+export function patientHit(p: { firstName: string; lastName: string; jmbg: string; birthDate: string }, q: string) {
+  const s = q.trim().toLowerCase();
+  if (!s) return true;
+  const name = `${p.lastName} ${p.firstName}`.toLowerCase();
+  const name2 = `${p.firstName} ${p.lastName}`.toLowerCase();
+  const dmy = p.birthDate ? fmtDate(p.birthDate).toLowerCase() : "";
+  return name.includes(s) || name2.includes(s) || p.jmbg.includes(s.replace(/\s/g, "")) || dmy.includes(s) || p.birthDate.includes(s);
 }
 
 export function labStillListed(releasedAt?: string) {

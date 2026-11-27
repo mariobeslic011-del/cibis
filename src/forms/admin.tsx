@@ -8,7 +8,7 @@ import { Area, Btn, Check, Cmb, CrudBar, DataGrid, ErrBox, Field, FormShell, GB,
 import { confirm, run, saved, useDirtyFlag } from "@/ui/run";
 import { useWm } from "@/bis/wm";
 import { fmtDateTime } from "@/bis/helpers";
-import { importLabCatalogFile } from "@/bis/excel";
+import { importAtcFile, importLabCatalogFile, importMkbFile } from "@/bis/excel";
 
 function useFlags() {
   const role = useSession()?.role;
@@ -31,6 +31,7 @@ export function FrmAdminMain({ windowId }: FormProps) {
           id: "ust",
           label: "Ustanova",
           children: [
+            { id: "klin", label: "Klinike" },
             { id: "odj", label: "Odjeli", children: db.departments.map((d) => ({ id: "dept:" + d.id, label: d.name })) },
             { id: "amb", label: "Ambulante" },
             { id: "zap", label: "Zaposlenici" },
@@ -59,7 +60,8 @@ export function FrmAdminMain({ windowId }: FormProps) {
   ];
   function go(id: string) {
     const open = useWm.getState().open;
-    if (id === "odj" || id.startsWith("dept:")) open("frmDepartmentManagement");
+    if (id === "klin") open("frmKlinikaManagement");
+    else if (id === "odj" || id.startsWith("dept:")) open("frmDepartmentManagement");
     else if (id === "amb") open("frmClinicManagement");
     else if (id === "zap") open("frmEmployeeManagement");
     else if (id === "kor") open("frmUserManagement");
@@ -88,10 +90,79 @@ export function FrmAdminMain({ windowId }: FormProps) {
   );
 }
 
-export function FrmDepartmentManagement({ windowId }: FormProps) {
+export function FrmKlinikaManagement({ windowId }: FormProps) {
   const db = useDb();
   const write = useFlags().org;
   const blank = { name: "", code: "", description: "", active: true };
+  const [sel, setSel] = useState<string | null>(null);
+  const [form, setForm] = useState(blank);
+  const [editing, setEditing] = useState(false);
+  const [errors, setErrors] = useState<string[]>([]);
+  useDirtyFlag(windowId, editing);
+  function load(id: string) {
+    const k = db.klinike.find((x) => x.id === id);
+    if (!k) return;
+    setSel(id);
+    setForm({ name: k.name, code: k.code, description: k.description, active: k.active });
+    setEditing(false);
+  }
+  return (
+    <FormShell
+      commands={
+        <CrudBar
+          canMutate={write}
+          canSave={editing}
+          onNew={() => {
+            setSel(null);
+            setForm(blank);
+            setEditing(true);
+          }}
+          onEdit={() => sel && setEditing(true)}
+          onUndo={() => (sel ? load(sel) : setEditing(false))}
+          onRefresh={() => undefined}
+          onClose={() => dismiss(windowId)}
+          onSave={() =>
+            void run(setErrors, async () => {
+              const id = useBis.getState().saveKlinika({ id: sel ?? undefined, ...form });
+              setSel(id);
+              setEditing(false);
+              await saved();
+            })
+          }
+          onDelete={() =>
+            void run(setErrors, async () => {
+              if (!sel || !(await confirm("Obrisati kliniku?"))) return;
+              useBis.getState().deleteKlinika(sel);
+              setSel(null);
+              setEditing(false);
+            })
+          }
+        />
+      }
+    >
+      <ErrBox errors={errors} />
+      <Field label="Naziv klinike"><Txt value={form.name} disabled={!editing} onChange={(v) => setForm({ ...form, name: v })} /></Field>
+      <Field label="Oznaka"><Txt value={form.code} disabled={!editing} onChange={(v) => setForm({ ...form, code: v })} /></Field>
+      <Field label="Opis"><Area value={form.description} disabled={!editing} onChange={(v) => setForm({ ...form, description: v })} /></Field>
+      <Check label="Aktivna" checked={form.active} disabled={!editing} onChange={(v) => setForm({ ...form, active: v })} />
+      <DataGrid
+        columns={[
+          { key: "c", title: "Oznaka", value: (r) => r.code },
+          { key: "n", title: "Naziv", value: (r) => r.name },
+          { key: "o", title: "Opis", value: (r) => r.description },
+        ]}
+        rows={db.klinike}
+        selected={sel}
+        onSelect={(r) => load(r.id)}
+      />
+    </FormShell>
+  );
+}
+
+export function FrmDepartmentManagement({ windowId }: FormProps) {
+  const db = useDb();
+  const write = useFlags().org;
+  const blank = { klinikaId: db.klinike[0]?.id ?? "", name: "", code: "", description: "", active: true };
   const [sel, setSel] = useState<string | null>(null);
   const [form, setForm] = useState(blank);
   const [editing, setEditing] = useState(false);
@@ -103,7 +174,7 @@ export function FrmDepartmentManagement({ windowId }: FormProps) {
     const d = db.departments.find((x) => x.id === id);
     if (!d) return;
     setSel(id);
-    setForm({ name: d.name, code: d.code, description: d.description, active: d.active });
+    setForm({ klinikaId: d.klinikaId || "", name: d.name, code: d.code, description: d.description, active: d.active });
     setEditing(false);
   }
   return (
@@ -149,7 +220,8 @@ export function FrmDepartmentManagement({ windowId }: FormProps) {
         <div className="pane">
           <DataGrid
             columns={[
-              { key: "c", title: "Oznaka", value: (r) => r.code },
+            { key: "k", title: "Klinika", value: (r) => db.klinike.find((k) => k.id === r.klinikaId)?.name ?? "" },
+            { key: "c", title: "Oznaka", value: (r) => r.code },
               { key: "n", title: "Naziv", value: (r) => r.name },
               { key: "a", title: "Status", value: (r) => (r.active ? "Aktivan" : "Neaktivan") },
             ]}
@@ -160,6 +232,12 @@ export function FrmDepartmentManagement({ windowId }: FormProps) {
         </div>
         <div className="pane">
           <GB title="Odjel">
+            <Field label="Klinika">
+              <span className="num">
+                <Txt readOnly value={db.klinike.find((k) => k.id === form.klinikaId)?.name ?? ""} />
+                <Btn disabled={!editing} onClick={() => void useWm.getState().openModal("frmSelectKlinika").then((id) => id && setForm({ ...form, klinikaId: id }))}>Odaberi</Btn>
+              </span>
+            </Field>
             <Field label="Naziv odjela">
               <Txt value={form.name} disabled={!editing} onChange={(v) => setForm({ ...form, name: v })} />
             </Field>
@@ -270,12 +348,12 @@ export function FrmClinicManagement({ windowId }: FormProps) {
 export function FrmEmployeeManagement({ windowId }: FormProps) {
   const db = useDb();
   const write = useFlags().org;
-  const blank = { firstName: "", lastName: "", title: "", profession: "liječnik", departmentId: db.departments[0]?.id ?? "", departmentIds: db.departments[0] ? [db.departments[0].id] : [], clinicIds: [] as string[], phone: "", active: true };
+  const blank = { firstName: "", lastName: "", title: "", profession: "liječnik", departmentId: db.departments[0]?.id ?? "", departmentIds: db.departments[0] ? [db.departments[0].id] : [], klinikaIds: [] as string[], clinicIds: [] as string[], phone: "", active: true };
   const [sel, setSel] = useState<string | null>(null);
   const [form, setForm] = useState(blank);
   const [editing, setEditing] = useState(false);
   const [q, setQ] = useState("");
-  const [pick, setPick] = useState<"dept" | "clinic" | null>(null);
+  const [pick, setPick] = useState<"dept" | "clinic" | "klinika" | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   useDirtyFlag(windowId, editing);
   const rows = db.employees.filter((e) => (e.firstName + e.lastName + e.profession).toLowerCase().includes(q.toLowerCase()));
@@ -291,6 +369,7 @@ export function FrmEmployeeManagement({ windowId }: FormProps) {
       profession: e.profession,
       departmentId: e.departmentId,
       departmentIds: u?.departmentIds?.length ? u.departmentIds : [e.departmentId],
+      klinikaIds: e.klinikaIds?.length ? e.klinikaIds : [],
       clinicIds: u?.clinicIds?.length ? u.clinicIds : e.clinicIds ?? [],
       phone: e.phone,
       active: e.active,
@@ -361,6 +440,12 @@ export function FrmEmployeeManagement({ windowId }: FormProps) {
         </Field>
       </div>
       <div className="cols">
+        <Field label="Klinike">
+          <span className="num">
+            <Txt readOnly value={form.klinikaIds.map((id) => db.klinike.find((k) => k.id === id)?.name ?? id).join(", ")} />
+            <Btn disabled={!editing} onClick={() => setPick("klinika")}>Odaberi</Btn>
+          </span>
+        </Field>
         <Field label="Odjeli rada">
           <span className="num">
             <Txt readOnly value={form.departmentIds.map((id) => db.departments.find((d) => d.id === id)?.name ?? id).join(", ")} />
@@ -374,6 +459,18 @@ export function FrmEmployeeManagement({ windowId }: FormProps) {
           </span>
         </Field>
       </div>
+      {pick === "klinika" ? (
+        <PickList
+          title="Klinike"
+          options={db.klinike.map((k) => ({ value: k.id, label: k.name }))}
+          selected={form.klinikaIds}
+          onClose={() => setPick(null)}
+          onOk={(ids) => {
+            setForm({ ...form, klinikaIds: ids });
+            setPick(null);
+          }}
+        />
+      ) : null}
       {pick === "dept" ? (
         <PickList
           title="Odjeli"
@@ -649,8 +746,12 @@ export function FrmMKBManagement({ windowId }: FormProps) {
   const [editing, setEditing] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   useDirtyFlag(windowId, editing);
+  const needle = q.trim().toLowerCase();
+  const matched = needle
+    ? db.mkb.filter((m) => (m.code + " " + m.name + " " + m.category).toLowerCase().includes(needle))
+    : db.mkb;
+  const rows = matched.slice(0, 200).map((m) => ({ id: m.code, ...m }));
   const cats = [...new Set(db.mkb.map((m) => m.category))];
-  const rows = db.mkb.filter((m) => (m.code + m.name + m.category).toLowerCase().includes(q.toLowerCase())).map((m) => ({ id: m.code, ...m }));
   function load(id: string) {
     const m = db.mkb.find((x) => x.code === id);
     if (!m) return;
@@ -700,23 +801,14 @@ export function FrmMKBManagement({ windowId }: FormProps) {
               <>
                 <Btn
                   disabled={!write}
-                  onClick={() => {
-                    const input = document.createElement("input");
-                    input.type = "file";
-                    input.accept = "application/json";
-                    input.onchange = async () => {
-                      const file = input.files?.[0];
-                      if (!file) return;
-                      await run(setErrors, async () => {
-                        const rows = JSON.parse(await file.text()) as { code: string; name: string; category: string }[];
-                        const n = useBis.getState().importMkb(rows);
-                        await saved(`Uvezeno zapisa: ${n}.`);
-                      });
-                    };
-                    input.click();
-                  }}
+                  onClick={() =>
+                    void run(setErrors, async () => {
+                      const n = await importMkbFile();
+                      if (n) await saved(`Uvezeno zapisa: ${n}.`);
+                    })
+                  }
                 >
-                  Uvezi
+                  Uvezi Excel
                 </Btn>
                 <Btn
                   onClick={() => {
@@ -738,8 +830,9 @@ export function FrmMKBManagement({ windowId }: FormProps) {
     >
       <ErrBox errors={errors} />
       <Field label="Pretraživanje">
-        <Txt value={q} onChange={setQ} />
+        <Txt value={q} onChange={setQ} placeholder="Šifra ili dio naziva, npr. J45 ili astma" />
       </Field>
+      <p className="hint">Ugrađen MKB-10: {db.mkb.length} šifri. {needle ? `Pronađeno ${matched.length}, prikazano ${rows.length}.` : "Upišite šifru ili dio naziva."}</p>
       <div className="cols">
         <Field label="MKB šifra">
           <Txt value={code} disabled={!editing} onChange={setCode} />
@@ -828,22 +921,14 @@ export function FrmATCManagement({ windowId }: FormProps) {
           extra={
             <Btn
               disabled={!write}
-              onClick={() => {
-                const input = document.createElement("input");
-                input.type = "file";
-                input.accept = "application/json";
-                input.onchange = () => {
-                  const file = input.files?.[0];
-                  if (!file) return;
-                  void run(setErrors, async () => {
-                    const n = useBis.getState().importAtc(JSON.parse(await file.text()));
-                    await saved(`Uvezeno zapisa: ${n}.`);
-                  });
-                };
-                input.click();
-              }}
+              onClick={() =>
+                void run(setErrors, async () => {
+                  const n = await importAtcFile();
+                  if (n) await saved(`Uvezeno zapisa: ${n}.`);
+                })
+              }
             >
-              Uvezi
+              Uvezi Excel
             </Btn>
           }
         />
@@ -971,7 +1056,7 @@ export function FrmLaboratoryGroupManagement({ windowId }: FormProps) {
 export function FrmLaboratoryParameterManagement({ windowId }: FormProps) {
   const db = useDb();
   const write = useFlags().codes;
-  const blank = { groupId: db.labGroups[0]?.id ?? "", name: "", refRange: "", resultType: "brojčani" as "brojčani" | "opisni", unit: "", active: true };
+  const blank = { groupId: db.labGroups[0]?.id ?? "", name: "", abbr: "", refRange: "", resultType: "brojčani" as "brojčani" | "opisni", unit: "", active: true };
   const [sel, setSel] = useState<string | null>(null);
   const [form, setForm] = useState(blank);
   const [editing, setEditing] = useState(false);
@@ -981,7 +1066,7 @@ export function FrmLaboratoryParameterManagement({ windowId }: FormProps) {
     const p = db.labParams.find((x) => x.id === id);
     if (!p) return;
     setSel(id);
-    setForm({ groupId: p.groupId, name: p.name, refRange: p.refRange, resultType: p.resultType, unit: p.unit, active: p.active });
+    setForm({ groupId: p.groupId, name: p.name, abbr: p.abbr || "", refRange: p.refRange, resultType: p.resultType, unit: p.unit, active: p.active });
     setEditing(false);
   }
   return (
@@ -992,7 +1077,7 @@ export function FrmLaboratoryParameterManagement({ windowId }: FormProps) {
           canSave={editing}
           onNew={() => {
             setSel(null);
-            setForm(blank);
+            setForm((f) => ({ ...blank, groupId: f.groupId || blank.groupId }));
             setEditing(true);
           }}
           onEdit={() => sel && setEditing(true)}
@@ -1025,6 +1110,9 @@ export function FrmLaboratoryParameterManagement({ windowId }: FormProps) {
       <Field label="Naziv parametra">
         <Txt value={form.name} disabled={!editing} onChange={(v) => setForm({ ...form, name: v })} />
       </Field>
+      <Field label="Oznaka">
+        <Txt value={form.abbr} disabled={!editing} onChange={(v) => setForm({ ...form, abbr: v })} />
+      </Field>
       <Field label="Referentni interval">
         <Txt value={form.refRange} disabled={!editing} onChange={(v) => setForm({ ...form, refRange: v })} />
       </Field>
@@ -1049,6 +1137,7 @@ export function FrmLaboratoryParameterManagement({ windowId }: FormProps) {
         columns={[
           { key: "g", title: "Grupa", value: (r) => db.labGroups.find((g) => g.id === r.groupId)?.name ?? "" },
           { key: "n", title: "Parametar", value: (r) => r.name },
+          { key: "o", title: "Oznaka", value: (r) => r.abbr || "" },
           { key: "r", title: "Referentno", value: (r) => r.refRange },
           { key: "t", title: "Tip", value: (r) => r.resultType },
           { key: "u", title: "Jedinica", value: (r) => r.unit },

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { importPatientsFile } from "@/bis/excel";
 import { can, ROLE_LABEL, type Perm } from "@/bis/perms";
-import { useBis, useDb, useSession } from "@/bis/store";
+import { installEmbeddedMkb, useBis, useDb, useSession } from "@/bis/store";
 import type { FormId } from "@/bis/types";
 import { useWm, type Win } from "@/bis/wm";
 import { FORMS } from "@/forms/registry";
@@ -105,6 +105,7 @@ const MENUS: { label: string; entries: Entry[] }[] = [
     entries: [
       { label: "Administracija", form: "frmAdminMain", perm: "admin.org" },
       { label: "Korisnički računi", form: "frmUserManagement", perm: "admin.users" },
+      { label: "Klinike", form: "frmKlinikaManagement", perm: "admin.org" },
       { label: "Odjeli", form: "frmDepartmentManagement", perm: "admin.org" },
       { label: "Ambulante", form: "frmClinicManagement", perm: "admin.org" },
       { label: "Zaposlenici", form: "frmEmployeeManagement", perm: "admin.org" },
@@ -144,7 +145,7 @@ const MENUS: { label: string; entries: Entry[] }[] = [
 ];
 
 async function signOut() {
-  if (!(await confirm("Odjaviti se iz BIS 98?"))) return;
+  if (!(await confirm("Odjaviti se iz CIBIS?"))) return;
   await useWm.getState().closeAll();
   if (useWm.getState().windows.length) return;
   useBis.getState().logout();
@@ -163,6 +164,9 @@ function Crest() {
 
 export function BisApp() {
   const session = useSession();
+  useEffect(() => {
+    installEmbeddedMkb();
+  }, []);
   if (!session) return <Login />;
   return <Desktop />;
 }
@@ -197,7 +201,7 @@ function Login() {
       >
         <div className="titlebar">
           <Crest />
-          <span className="caption">BIS 98 — Prijava</span>
+          <span className="caption">CIBIS — Prijava</span>
         </div>
         <div style={{ padding: 10 }}>
           <div className="idbar">
@@ -371,7 +375,7 @@ function Desktop() {
         {wm.windows.length === 0 ? (
           <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", pointerEvents: "none" }}>
             <div className="paper" style={{ width: "min(420px, calc(100% - 24px))", minHeight: 0, textAlign: "center" }}>
-              <h2>BIS 98</h2>
+              <h2>CIBIS</h2>
               <div>{db.settings.hospitalName}</div>
               <p>Odaberite naredbu s izbornika. Podaci ostaju u ovoj radnoj evidenciji.</p>
             </div>
@@ -380,26 +384,9 @@ function Desktop() {
         {wm.windows.map((w) => (
           <WindowView key={w.id} win={w} active={wm.activeId === w.id} />
         ))}
-        {wm.modals.map((m, i) => {
-          const Cmp = FORMS[m.type];
-          return (
-            <div className="modal-back" key={m.id} style={{ zIndex: 1000000 + i }}>
-              <div className="modal" role="dialog" aria-modal="true" aria-label={m.title}>
-                <div className="titlebar">
-                  <span className="caption">{m.title}</span>
-                  <span className="winbtns">
-                    <button type="button" className="wbtn" aria-label="Zatvori" onClick={() => useWm.getState().closeModal(m.id, null)}>
-                      ×
-                    </button>
-                  </span>
-                </div>
-                <div className="body" style={{ minHeight: 160, maxHeight: "70dvh" }}>
-                  <Cmp windowId={m.id} params={m.params} />
-                </div>
-              </div>
-            </div>
-          );
-        })}
+        {wm.modals.map((m, i) => (
+          <ModalView key={m.id} id={m.id} type={m.type} title={m.title} params={m.params} z={1000000 + i} />
+        ))}
       </div>
       <div className="taskbar">
         {wm.windows.map((w) => (
@@ -418,6 +405,60 @@ function Desktop() {
         <span className="stat" title={session?.displayName}>{session?.displayName}</span>
         <span className="stat">{role}</span>
         <span className="stat">{clock || " "}</span>
+      </div>
+    </div>
+  );
+}
+
+const GROW = new Set<FormId>(["frmPatientCard", "frmMedicalExamination", "frmDailyReport", "frmDischargeSummary"]);
+
+function ModalView({ id, type, title, params, z }: { id: string; type: FormId; title: string; params: Record<string, string>; z: number }) {
+  const Cmp = FORMS[type];
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  function drag(e: ReactPointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("button")) return;
+    const host = (e.currentTarget.parentElement as HTMLElement);
+    const back = host.parentElement as HTMLElement;
+    const rect = host.getBoundingClientRect();
+    const base = back.getBoundingClientRect();
+    const start = pos ?? { x: rect.left - base.left, y: rect.top - base.top };
+    const sx = e.clientX;
+    const sy = e.clientY;
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => {
+      const nx = Math.max(0, Math.min(base.width - 80, start.x + ev.clientX - sx));
+      const ny = Math.max(0, Math.min(base.height - 40, start.y + ev.clientY - sy));
+      setPos({ x: nx, y: ny });
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+  }
+  return (
+    <div className="modal-back" style={{ zIndex: z }}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        style={pos ? { position: "absolute", left: pos.x, top: pos.y, margin: 0 } : undefined}
+      >
+        <div className="titlebar" onPointerDown={drag}>
+          <span className="caption">{title}</span>
+          <span className="winbtns">
+            <button type="button" className="wbtn" aria-label="Zatvori" onClick={() => useWm.getState().closeModal(id, null)}>
+              ×
+            </button>
+          </span>
+        </div>
+        <div className="body" style={{ minHeight: 220, maxHeight: "70dvh", overflow: "auto" }}>
+          <Cmp windowId={id} params={params} />
+        </div>
       </div>
     </div>
   );
@@ -485,7 +526,7 @@ function WindowView({ win, active }: { win: Win; active: boolean }) {
           </button>
         </span>
       </div>
-      <div className="body">
+      <div className={GROW.has(win.type) ? "body fill" : "body"}>
         <Cmp windowId={win.id} params={win.params} />
       </div>
       {win.maximized ? null : <div className="grip" onPointerDown={resize} />}

@@ -397,6 +397,16 @@ export function PickList({
 
 export type Col<T> = { key: string; title: string; width?: string; value: (row: T) => string | number };
 
+function cellPx(text: string, bold: boolean) {
+  if (typeof document === "undefined") return text.length * 8;
+  const canvas = cellPx.canvas || (cellPx.canvas = document.createElement("canvas"));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return text.length * 8;
+  ctx.font = `${bold ? "700 " : ""}13px Tahoma, "Microsoft Sans Serif", "Liberation Sans", sans-serif`;
+  return ctx.measureText(text).width;
+}
+cellPx.canvas = null as HTMLCanvasElement | null;
+
 export function DataGrid<T extends { id: string }>({
   columns,
   rows,
@@ -423,68 +433,59 @@ export function DataGrid<T extends { id: string }>({
     if (sort) {
       const col = columns.find((c) => c.key === sort.key);
       if (col) {
-        list = [...list].sort((a, b) => {
-          const av = col.value(a);
-          const bv = col.value(b);
-          return String(av).localeCompare(String(bv), "hr", { numeric: true }) * sort.dir;
-        });
+        list = [...list].sort((a, b) => String(col.value(a)).localeCompare(String(col.value(b)), "hr", { numeric: true }) * sort.dir);
       }
     }
     return list;
   }, [rows, q, sort, columns]);
 
+  const shown = view.length > 200 ? view.slice(0, 200) : view;
   const widths = columns.map((c) => {
-    const longest = view.reduce((n, row) => Math.max(n, String(c.value(row)).length), c.title.length);
-    return Math.max(longest + 2, 6);
+    let w = cellPx(`${c.title} ▼`, true);
+    const sample = shown.length > 40 ? shown.slice(0, 40) : shown;
+    for (const row of sample) w = Math.max(w, cellPx(String(c.value(row)), false));
+    return Math.ceil(w) + 14;
   });
+  const template = widths.map((w) => `${w}px`).join(" ");
 
   return (
     <div className="stack" style={{ minHeight: 0, flex: 1 }}>
       <input className="inp" value={q} placeholder="Filtar tablice…" onChange={(e) => setQ(e.target.value)} aria-label="Filtar tablice" />
+      {view.length > shown.length ? <div className="hint">Prikazano {shown.length} od {view.length}. Suzite filtar.</div> : null}
       <div className="gridwrap" style={{ height: height ?? "auto", flex: 1 }}>
-        <table className="grid" style={{ width: `${widths.reduce((a, b) => a + b, 0)}ch` }}>
-          <colgroup>
-            {columns.map((c, i) => (
-              <col key={c.key} style={{ width: `${widths[i]}ch` }} />
-            ))}
-          </colgroup>
-          <thead>
-            <tr>
-              {columns.map((c, i) => (
-                <th
-                  key={c.key}
-                  style={{ width: `${widths[i]}ch` }}
-                  onClick={() => setSort((s) => ({ key: c.key, dir: s?.key === c.key && s.dir === 1 ? -1 : 1 }))}
-                >
-                  {c.title}
-                  {sort?.key === c.key ? (sort.dir === 1 ? " ▲" : " ▼") : ""}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {view.length === 0 ? (
-              <tr>
-                <td colSpan={columns.length} className="empty">
-                  Nema zapisa.
-                </td>
-              </tr>
-            ) : (
-              view.map((r) => (
-                <tr
-                  key={r.id}
-                  className={selected === r.id ? "sel" : ""}
+        <div className="gridcss" style={{ gridTemplateColumns: template }} role="grid">
+          {columns.map((c) => (
+            <button
+              type="button"
+              key={c.key}
+              className="gh"
+              onClick={() => setSort((s) => ({ key: c.key, dir: s?.key === c.key && s.dir === 1 ? -1 : 1 }))}
+            >
+              {c.title}
+              {sort?.key === c.key ? (sort.dir === 1 ? " ▲" : " ▼") : ""}
+            </button>
+          ))}
+          {view.length === 0 ? (
+            <div className="gd empty" style={{ gridColumn: `1 / span ${columns.length}` }}>
+              Nema zapisa.
+            </div>
+          ) : (
+            shown.map((r) =>
+              columns.map((c, i) => (
+                <div
+                  key={r.id + c.key}
+                  className={selected === r.id ? "gd sel" : "gd"}
+                  role="gridcell"
                   onClick={() => onSelect?.(r)}
                   onDoubleClick={() => onOpen?.(r)}
+                  style={i === 0 ? undefined : undefined}
                 >
-                  {columns.map((c, i) => (
-                    <td key={c.key} style={{ width: `${widths[i]}ch` }}>{c.value(r)}</td>
-                  ))}
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+                  {c.value(r)}
+                </div>
+              )),
+            )
+          )}
+        </div>
       </div>
     </div>
   );

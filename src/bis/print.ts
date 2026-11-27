@@ -273,10 +273,11 @@ function vitalDoc(db: DB, hospId: string): PrintDoc {
 }
 
 function mkbDoc(db: DB): PrintDoc {
+  const sample = db.mkb.slice(0, 40);
   return {
     ...head(db, "Šifrarnik MKB-10", `${db.mkb.length} šifri`),
     meta: [],
-    blocks: [],
-    tables: [{ title: "MKB-10", headers: ["Šifra", "Naziv", "Kategorija"], rows: db.mkb.map((m) => [m.code, m.name, m.category]) }],
+    blocks: [{ title: "Napomena", text: `Šifrarnik ima ${db.mkb.length} šifri. Na papir staje samo isječak; cijeli popis pretražuje se u programu.` }],
+    tables: [{ title: "Isječak", headers: ["Šifra", "Naziv", "Kategorija"], rows: sample.map((m) => [m.code, m.name, m.category]) }],
   };
 }

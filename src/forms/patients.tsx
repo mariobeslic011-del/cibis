@@ -154,7 +154,7 @@ function PatientEditor({ windowId, params, mode }: FormProps & { mode: "new" | "
               <Field label="Osiguranje">
                 <Cmb allowCustom value={form.insurance} onChange={(v) => set("insurance", v)} options={INSURERS.map((v) => ({ value: v, label: v }))} />
               </Field>
-              <Field label="Broj osiguranika"><Txt value={form.insuranceNo} onChange={(v) => set("insuranceNo", v)} /></Field>
+              <Field label="Broj osiguranika"><Txt value={form.insuranceNo} placeholder="prazno = 038-5XX-XXX" onChange={(v) => set("insuranceNo", v)} /></Field>
               <Field label="Napomene"><Area value={form.notes} onChange={(v) => set("notes", v)} /></Field>
             </>
           ) : null}
@@ -195,7 +195,11 @@ export function FrmPatientSearch({ windowId }: FormProps) {
     if (applied.first && !p.firstName.toLowerCase().includes(applied.first.toLowerCase())) return false;
     if (applied.last && !p.lastName.toLowerCase().includes(applied.last.toLowerCase())) return false;
     if (applied.jmbg && !p.jmbg.includes(applied.jmbg)) return false;
-    if (applied.birth && p.birthDate !== applied.birth) return false;
+    if (applied.birth) {
+      const want = applied.birth;
+      const dmy = fmtDate(p.birthDate);
+      if (p.birthDate !== want && !dmy.includes(want) && !p.birthDate.includes(want)) return false;
+    }
     return true;
   });
   function openCard(id: string) {
@@ -291,6 +295,9 @@ export function FrmPatientCard({ windowId, params }: FormProps) {
   const p = db.patients.find((x) => x.id === params.patientId);
   const [tab, setTab] = useState("osn");
   const [printOn, setPrintOn] = useState({ dx: true, th: true, hosp: false, lab: false, ref: false, vit: false });
+  const [refPick, setRefPick] = useState<string | null>(null);
+  const [refNoIn, setRefNoIn] = useState("");
+  const [refErr, setRefErr] = useState<string[]>([]);
   const role = useSession()?.role;
   const open = useWm.getState().open;
   if (!p) return <FormShell><p>Pacijent nije pronađen.</p></FormShell>;
@@ -302,10 +309,48 @@ export function FrmPatientCard({ windowId, params }: FormProps) {
   const th = db.therapies.filter((t) => t.patientId === id);
   const refs = db.referrals.filter((r) => r.patientId === id);
   const hosps = db.hospitalizations.filter((h) => h.patientId === id);
+  const canLink = !!role && (can(role, "clinic.work") || can(role, "patient.write") || can(role, "hosp.admit") || can(role, "hosp.doctor"));
+  const used = [
+    ...visits.map((v) => {
+      const pending = !!(v.referralLater && !v.referralId);
+      const ref = v.referralId ? db.referrals.find((r) => r.id === v.referralId) : undefined;
+      const exam = exams.find((e) => e.id === v.examinationId);
+      return {
+        id: "V-" + v.id,
+        source: "visit" as const,
+        sourceId: v.id,
+        pending,
+        datum: `${fmtDate(v.date)} ${v.time}`,
+        vrsta: "Ambulantni pregled",
+        mjesto: db.clinics.find((c) => c.id === v.clinicId)?.name ?? "",
+        uputnica: pending ? "" : v.noReferral ? "bez uputnice" : ref?.refNo || "",
+        status: pending ? "čeka se uputnica" : v.noReferral ? "bez uputnice" : ref ? "iskorištena" : v.status,
+        detalj: exam ? `${exam.number} · ${exam.status}` : v.reason,
+        sort: `${v.date}T${v.time || "00:00"}`,
+      };
+    }),
+    ...hosps.map((h) => {
+      const pending = !!(h.referralLater && !h.referralId);
+      const ref = h.referralId ? db.referrals.find((r) => r.id === h.referralId) : undefined;
+      return {
+        id: "H-" + h.id,
+        source: "hosp" as const,
+        sourceId: h.id,
+        pending,
+        datum: fmtDateTime(h.admittedAt),
+        vrsta: "Hospitalizacija",
+        mjesto: db.departments.find((d) => d.id === h.departmentId)?.name ?? "",
+        uputnica: pending ? "" : h.noReferral ? "bez uputnice" : ref?.refNo || "",
+        status: pending ? "čeka se uputnica" : h.noReferral ? "bez uputnice" : ref ? "iskorištena" : h.status,
+        detalj: h.diagnosisCode ? `${h.diagnosisCode} ${h.diagnosisName}` : h.reason,
+        sort: h.admittedAt,
+      };
+    }),
+  ].sort((a, b) => (a.pending === b.pending ? b.sort.localeCompare(a.sort) : a.pending ? -1 : 1));
+  const pickedUsed = used.find((r) => r.id === refPick) ?? used.find((r) => r.pending) ?? null;
   const vitals = db.vitals.filter((v) => v.patientId === id);
   const daily = db.dailyReports.filter((d) => d.patientId === id);
   const discs = db.discharges.filter((d) => d.patientId === id);
-  const docs = db.documents.filter((d) => d.patientId === id);
   return (
     <FormShell
       commands={
@@ -359,7 +404,7 @@ export function FrmPatientCard({ windowId, params }: FormProps) {
           { id: "vit", label: "Vitalni znakovi" },
           { id: "dn", label: "Dnevna izvješća" },
           { id: "otp", label: "Otpusna pisma" },
-          { id: "dok", label: "Dokumentacija" },
+          { id: "dok", label: "Iskorištene uputnice" },
         ]}
       />
       <div className="tabbody grow">
@@ -502,16 +547,53 @@ export function FrmPatientCard({ windowId, params }: FormProps) {
           />
         ) : null}
         {tab === "dok" ? (
-          <DataGrid
-            columns={[
-              { key: "t", title: "Naslov", value: (r) => r.title },
-              { key: "k", title: "Vrsta", value: (r) => r.kind },
-              { key: "d", title: "Datum", value: (r) => fmtDateTime(r.at) },
-              { key: "a", title: "Autor", value: (r) => empName(db, r.authorId) },
-            ]}
-            rows={docs}
-            onOpen={() => open("frmPatientDocuments", { patientId: id })}
-          />
+          <>
+            <ErrBox errors={refErr} />
+            <p>
+              Popis ambulantnih pregleda i hospitalizacija. Ako je uputnica označena da će se donijeti naknadno, red je na vrhu i status je „čeka se uputnica“. Upišite REF na taj postojeći pregled — pacijent se ne upisuje ponovno. Tek tada ga se može otpustiti iz čekaonice.
+            </p>
+            <div className="cmdbar" style={{ border: "none", flexWrap: "wrap" }}>
+              <Field label="REF uputnice">
+                <span className="num">
+                  <Txt value={refNoIn} onChange={setRefNoIn} disabled={!canLink || !pickedUsed?.pending} />
+                  <Btn
+                    primary
+                    disabled={!canLink || !pickedUsed?.pending || !refNoIn.trim()}
+                    onClick={() =>
+                      void run(setRefErr, async () => {
+                        if (!pickedUsed?.pending) return;
+                        if (pickedUsed.source === "visit") useBis.getState().linkVisitReferral(pickedUsed.sourceId, refNoIn);
+                        else useBis.getState().linkHospitalReferral(pickedUsed.sourceId, refNoIn);
+                        setRefNoIn("");
+                        await saved("Uputnica je vezana uz postojeći pregled. Sada se pacijent može otpustiti iz čekaonice.");
+                      })
+                    }
+                  >
+                    Upiši REF
+                  </Btn>
+                </span>
+              </Field>
+            </div>
+            <DataGrid
+              columns={[
+                { key: "d", title: "Datum", value: (r) => r.datum },
+                { key: "v", title: "Vrsta", value: (r) => r.vrsta },
+                { key: "m", title: "Ambulanta / odjel", value: (r) => r.mjesto },
+                { key: "u", title: "Uputnica", value: (r) => r.uputnica },
+                { key: "s", title: "Status", value: (r) => r.status },
+                { key: "n", title: "Nalaz / razlog", value: (r) => r.detalj },
+              ]}
+              rows={used}
+              selected={refPick ?? pickedUsed?.id ?? null}
+              onSelect={(r) => setRefPick(r.id)}
+              onOpen={(r) => {
+                if (r.source === "visit") {
+                  const v = db.visits.find((x) => x.id === r.sourceId);
+                  if (v?.examinationId) open("frmMedicalReport", { examinationId: v.examinationId });
+                } else open("frmHospitalizationMain", { hospitalizationId: r.sourceId });
+              }}
+            />
+          </>
         ) : null}
       </div>
     </FormShell>

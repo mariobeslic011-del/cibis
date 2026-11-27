@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { assignedClinics, doctorsInClinic, empName, findReferral, fmtDate, fmtDateTime, inScope, labFindingLine, patName, todayISO } from "@/bis/helpers";
+import { assignedClinics, doctorsInClinic, doctorsInDept, empName, findReferral, fmtDate, fmtDateTime, inScope, labFindingLine, patName, todayISO } from "@/bis/helpers";
 import { can } from "@/bis/perms";
 import { useBis, useDb, useSession } from "@/bis/store";
 import type { FormProps, VisitStatus } from "@/bis/types";
@@ -121,6 +121,12 @@ export function FrmWaitingRoom({ windowId, params }: FormProps) {
       }
     >
       <ErrBox errors={errors} />
+      {(() => {
+        const picked = db.visits.find((v) => v.id === sel);
+        return picked && picked.referralLater && !picked.referralId ? (
+          <p>Čeka se uputnica. REF se upisuje u kartonu pacijenta, kartica Iskorištene uputnice. Pregled ostaje ovaj isti. Otpust iz čekaonice nije moguć dok REF nije upisan.</p>
+        ) : null;
+      })()}
       <div className="cols">
         <Field label="Ambulanta">
           <Cmb value={clinic} onChange={setClinic} options={[{ value: "", label: "Sve moje ambulante" }, ...clinics.map((c) => ({ value: c.id, label: c.name }))]} />
@@ -138,7 +144,7 @@ export function FrmWaitingRoom({ windowId, params }: FormProps) {
             { key: "v", title: "Vrijeme prijema", value: (r) => `${fmtDate(r.date)} ${r.time}` },
             { key: "r", title: "Razlog dolaska", value: (r) => r.reason },
             { key: "l", title: "Liječnik", value: (r) => empName(db, r.doctorId) },
-            { key: "s", title: "Status", value: (r) => r.status },
+            { key: "s", title: "Status", value: (r) => (r.referralLater && !r.referralId ? "čeka se uputnica" : r.status) },
           ]}
           rows={rows}
           selected={sel}
@@ -164,7 +170,8 @@ export function FrmPatientAdmission({ windowId, params }: FormProps) {
   const [time, setTime] = useState(existing?.time || new Date().toTimeString().slice(0, 5));
   const [reason, setReason] = useState(existing?.reason ?? "");
   const [noReferral, setNoReferral] = useState(existing?.noReferral ?? false);
-  const [refNo, setRefNo] = useState(existing?.referralId ?? "");
+  const [referralLater, setLater] = useState(existing?.referralLater ?? false);
+  const [refNo, setRefNo] = useState(existing?.referralId ? (db.referrals.find((r) => r.id === existing.referralId)?.refNo || existing.referralId) : "");
   const [errors, setErrors] = useState<string[]>([]);
   const [dirty, setDirty] = useState(false);
   useDirtyFlag(windowId, dirty);
@@ -180,8 +187,8 @@ export function FrmPatientAdmission({ windowId, params }: FormProps) {
             primary
             onClick={() =>
               void run(setErrors, async () => {
-                if (existing) useBis.getState().updateVisit({ id: existing.id, clinicId, doctorId, date, time, reason, noReferral, referralRef: refNo });
-                else useBis.getState().admitVisit({ patientId, clinicId, doctorId, date, time, reason, noReferral, referralRef: refNo });
+                if (existing) useBis.getState().updateVisit({ id: existing.id, clinicId, doctorId, date, time, reason, noReferral, referralLater, referralRef: refNo });
+                else useBis.getState().admitVisit({ patientId, clinicId, doctorId, date, time, reason, noReferral, referralLater, referralRef: refNo });
                 setDirty(false);
                 await saved(existing ? "Termin je izmijenjen." : "Pacijent je upisan kod odabranog liječnika.");
                 dismiss(windowId);
@@ -214,14 +221,20 @@ export function FrmPatientAdmission({ windowId, params }: FormProps) {
         </span>
       </Field>
       <Field label="Ambulanta">
-        <Cmb
-          value={clinicId}
-          onChange={(v) => {
-            setClinicId(v);
-            setDirty(true);
-          }}
-          options={clinics.map((c) => ({ value: c.id, label: c.name }))}
-        />
+        <span className="num" style={{ width: "100%" }}>
+          <Txt readOnly value={db.clinics.find((c) => c.id === clinicId)?.name ?? ""} />
+          <Btn
+            onClick={() =>
+              void useWm.getState().openModal("frmSelectClinic", { ids: clinics.map((c) => c.id).join(",") }).then((id) => {
+                if (!id) return;
+                setClinicId(id);
+                setDirty(true);
+              })
+            }
+          >
+            Odaberi
+          </Btn>
+        </span>
       </Field>
       <Field label="Liječnik">
         <Cmb
@@ -236,8 +249,11 @@ export function FrmPatientAdmission({ windowId, params }: FormProps) {
       <Field label="Datum"><Txt type="date" value={date} onChange={(v) => { setDate(v); setDirty(true); }} /></Field>
       <Field label="Vrijeme"><Txt type="time" value={time} onChange={(v) => { setTime(v); setDirty(true); }} /></Field>
       <Field label="Razlog dolaska"><Area value={reason} onChange={(v) => { setReason(v); setDirty(true); }} rows={3} /></Field>
-      <Check label="Bez uputnice (npr. obiteljski liječnik)" checked={noReferral} onChange={(v) => { setNoReferral(v); setDirty(true); }} />
-      {noReferral ? null : (
+      <Check label="Bez uputnice (npr. obiteljski liječnik)" checked={noReferral} onChange={(v) => { setNoReferral(v); if (v) setLater(false); setDirty(true); }} />
+      <Check label="Uputnica će se donijeti naknadno (npr. hitni prijem)" checked={referralLater} onChange={(v) => { setLater(v); if (v) setNoReferral(false); setDirty(true); }} />
+      {noReferral || referralLater ? (
+        referralLater ? <p>Uputnica nije uz pacijenta. Pregled se radi odmah, a REF se kasnije upisuje u kartonu, na kartici Iskorištene uputnice. Pacijent se ne upisuje ponovno. Otpust iz čekaonice nije moguć dok REF nije upisan.</p> : null
+      ) : (
         <Field label="REF uputnice">
           <span className="num">
             <Txt value={refNo} onChange={(v) => { setRefNo(v); setDirty(true); }} />
@@ -255,6 +271,11 @@ export function FrmPatientAdmission({ windowId, params }: FormProps) {
                 setPatientId(r.patientId);
                 if (r.toClinicId) setClinicId(r.toClinicId);
                 if (r.toDoctorId) setDoctorId(r.toDoctorId);
+                else setDoctorId("");
+                if (r.status === "realizirana") {
+                  setErrors(["Uputnica je već iskorištena."]);
+                  return;
+                }
                 if (r.reason) setReason(r.reason);
                 setErrors([]);
                 setDirty(true);
@@ -370,7 +391,7 @@ export function FrmDoctorWorkspace({ windowId }: FormProps) {
           columns={[
             { key: "t", title: "Vrijeme", value: (r) => r.time },
             { key: "p", title: "Pacijent", value: (r) => patName(db, r.patientId) },
-            { key: "s", title: "Status", value: (r) => r.status },
+            { key: "s", title: "Status", value: (r) => (r.referralLater && !r.referralId ? "čeka se uputnica" : r.status) },
             { key: "r", title: "Razlog", value: (r) => r.reason },
           ]}
           rows={mine}
@@ -380,7 +401,7 @@ export function FrmDoctorWorkspace({ windowId }: FormProps) {
       <GB title="Moji nalazi">
         <DataGrid
           columns={[
-            { key: "n", title: "Broj", value: (r) => r.number },
+            { key: "n", title: "Protokol", value: (r) => r.number },
             { key: "d", title: "Datum", value: (r) => fmtDateTime(r.at) },
             { key: "p", title: "Pacijent", value: (r) => patName(db, r.patientId) },
             { key: "s", title: "Status", value: (r) => r.status },
@@ -476,7 +497,7 @@ export function FrmMedicalExamination({ windowId, params }: FormProps) {
         <div><b>{patient.lastName} {patient.firstName}</b></div>
         <div>JMBG {patient.jmbg}</div>
         <div>{fmtDate(patient.birthDate)}</div>
-        <div>Broj pregleda: {number}</div>
+        <div>Broj protokola: {number === "novi" ? "dodjeljuje se pri spremanju (XXXX/GG)" : number}</div>
       </div>
       <div className="cols">
         <Field label="Datum i vrijeme"><Txt value={existing ? fmtDateTime(existing.at) : fmtDateTime(new Date().toISOString())} readOnly /></Field>
@@ -492,7 +513,10 @@ export function FrmMedicalExamination({ windowId, params }: FormProps) {
           )}
         </Field>
         <Field label="Ambulanta">
-          <Cmb value={clinicId} onChange={(v) => { setClinicId(v); if (!lockedDoctor) setDoctorId(""); mark(); }} options={clinicChoices.map((c) => ({ value: c.id, label: c.name }))} />
+          <span className="num" style={{ width: "100%" }}>
+            <Txt readOnly value={db.clinics.find((c) => c.id === clinicId)?.name ?? ""} />
+            <Btn onClick={() => void useWm.getState().openModal("frmSelectClinic", { ids: clinicChoices.map((c) => c.id).join(",") }).then((id) => { if (id) { setClinicId(id); if (!lockedDoctor) setDoctorId(""); mark(); } })}>Odaberi</Btn>
+          </span>
         </Field>
         <Field label="Predložak">
           <Cmb
@@ -730,6 +754,7 @@ export function FrmReferralCreate({ windowId, params }: FormProps) {
   const [fromClinicId, setClinic] = useState(params.fromClinicId || existing?.fromClinicId || myClinics[0]?.id || "");
   const [kind, setKind] = useState<"ambulanta" | "hospitalizacija">(existing?.kind || "ambulanta");
   const [toDepartmentId, setDept] = useState(existing?.toDepartmentId || "");
+  const [toKlinikaId, setKlinika] = useState(db.departments.find((d) => d.id === existing?.toDepartmentId)?.klinikaId || "");
   const [toClinicId, setToClinic] = useState(existing?.toClinicId || "");
   const [toDoctorId, setTo] = useState(existing?.toDoctorId || "");
   const [reason, setReason] = useState(existing?.reason || "");
@@ -775,25 +800,42 @@ export function FrmReferralCreate({ windowId, params }: FormProps) {
         <Txt value={empName(db, fromDoctorId)} readOnly />
       </Field>
       <Field label="Ambulanta">
-        <Cmb value={fromClinicId} onChange={(v) => { setClinic(v); setDirty(true); }} options={myClinics.map((c) => ({ value: c.id, label: c.name }))} />
+        <span className="num" style={{ width: "100%" }}>
+          <Txt readOnly value={db.clinics.find((c) => c.id === fromClinicId)?.name ?? ""} />
+          <Btn onClick={() => void useWm.getState().openModal("frmSelectClinic", { ids: myClinics.map((c) => c.id).join(",") }).then((id) => { if (id) { setClinic(id); setDirty(true); } })}>Odaberi</Btn>
+        </span>
       </Field>
       <Field label="Vrsta">
         <Radios name={"refkind" + windowId} value={kind} onChange={(v) => { setKind(v as "ambulanta" | "hospitalizacija"); setDirty(true); }} options={[{ value: "ambulanta", label: "Ambulantna" }, { value: "hospitalizacija", label: "Za hospitalizaciju" }]} />
       </Field>
       {kind === "ambulanta" ? (
         <Field label="Odredišna ambulanta">
-          <Cmb value={toClinicId} onChange={(v) => { setToClinic(v); setTo(""); setDirty(true); }} options={[{ value: "", label: "—" }, ...db.clinics.filter((c) => c.active).map((c) => ({ value: c.id, label: c.name }))]} />
+          <span className="num" style={{ width: "100%" }}>
+            <Txt readOnly value={db.clinics.find((c) => c.id === toClinicId)?.name ?? ""} />
+            <Btn onClick={() => void useWm.getState().openModal("frmSelectClinic").then((id) => { if (id) { setToClinic(id); setTo(""); setDirty(true); } })}>Odaberi</Btn>
+          </span>
         </Field>
       ) : (
-        <Field label="Odredišni odjel">
-          <Cmb value={toDepartmentId} onChange={(v) => { setDept(v); setDirty(true); }} options={[{ value: "", label: "—" }, ...db.departments.filter((d) => d.active).map((d) => ({ value: d.id, label: d.name }))]} />
-        </Field>
+        <>
+          <Field label="Klinika">
+            <span className="num" style={{ width: "100%" }}>
+              <Txt readOnly value={db.klinike.find((k) => k.id === toKlinikaId)?.name ?? ""} />
+              <Btn onClick={() => void useWm.getState().openModal("frmSelectKlinika").then((id) => { if (id) { setKlinika(id); setDept(""); setTo(""); setDirty(true); } })}>Odaberi</Btn>
+            </span>
+          </Field>
+          <Field label="Odredišni odjel">
+            <span className="num" style={{ width: "100%" }}>
+              <Txt readOnly value={db.departments.find((d) => d.id === toDepartmentId)?.name ?? ""} />
+              <Btn disabled={!toKlinikaId} onClick={() => void useWm.getState().openModal("frmSelectDepartment", { klinikaId: toKlinikaId }).then((id) => { if (id) { setDept(id); setTo(""); setDirty(true); } })}>Odaberi</Btn>
+            </span>
+          </Field>
+        </>
       )}
-      <Field label="Odredišni liječnik">
+      <Field label="Odredišni liječnik (nije obavezan)">
         <Cmb
           value={toDoctorId}
           onChange={(v) => { setTo(v); setDirty(true); }}
-          options={[{ value: "", label: "—" }, ...(kind === "ambulanta" && toClinicId ? doctorsInClinic(db, toClinicId) : db.employees.filter((e) => e.profession === "liječnik" && e.active)).map((e) => ({ value: e.id, label: empName(db, e.id) }))]}
+          options={[{ value: "", label: "— bez odredišnog liječnika —" }, ...(kind === "ambulanta" && toClinicId ? doctorsInClinic(db, toClinicId) : toDepartmentId ? doctorsInDept(db, toDepartmentId) : []).map((e) => ({ value: e.id, label: empName(db, e.id) }))]}
         />
       </Field>
       <Field label="Dijagnoza">

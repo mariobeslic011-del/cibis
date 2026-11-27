@@ -10,6 +10,7 @@ export interface UserAccount {
   salt: string;
   role: Role;
   departmentIds: string[];
+  klinikaIds?: string[];
   clinicIds: string[];
   active: boolean;
   mustChangePassword: boolean;
@@ -22,13 +23,24 @@ export interface Employee {
   title: string;
   profession: string;
   departmentId: string;
+  departmentIds?: string[];
+  klinikaIds?: string[];
   clinicIds: string[];
   phone: string;
   active: boolean;
 }
 
+export interface Klinika {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  active: boolean;
+}
+
 export interface Department {
   id: string;
+  klinikaId?: string;
   code: string;
   name: string;
   description: string;
@@ -85,6 +97,7 @@ export interface Visit {
   examinationId: string;
   referralId?: string;
   noReferral?: boolean;
+  referralLater?: boolean;
 }
 
 export interface Examination {
@@ -227,6 +240,9 @@ export interface Hospitalization {
   dischargedAt: string;
   dischargeId: string;
   referralId?: string;
+  noReferral?: boolean;
+  referralLater?: boolean;
+  klinikaId?: string;
 }
 
 export interface Vital {
@@ -334,6 +350,27 @@ export interface Audit {
   detail: string;
 }
 
+export interface Consult {
+  id: string;
+  hospitalizationId: string;
+  patientId: string;
+  departmentId: string;
+  fromDoctorId: string;
+  toDoctorId: string;
+  toClinicId: string;
+  requestedAt: string;
+  status: "zatražen" | "završen";
+  anamnesis: string;
+  clinical: string;
+  opinion: string;
+  recommendation: string;
+  therapy: string;
+  diagnosisCode: string;
+  diagnosisName: string;
+  specialty: string;
+  writtenAt: string;
+}
+
 export interface Settings {
   hospitalName: string;
   hospitalAddress: string;
@@ -342,6 +379,9 @@ export interface Settings {
   systemName: string;
   version: string;
   places: { city: string; postal: string }[];
+  cibisSlim?: boolean;
+  mkbRev?: number;
+  mkbDeleted?: string[];
 }
 
 export interface DB {
@@ -350,6 +390,7 @@ export interface DB {
   users: UserAccount[];
   employees: Employee[];
   departments: Department[];
+  klinike: Klinika[];
   clinics: Clinic[];
   patients: Patient[];
   visits: Visit[];
@@ -370,6 +411,7 @@ export interface DB {
   therapyAdmins: TherapyAdmin[];
   dailyReports: DailyReport[];
   discharges: Discharge[];
+  consults: Consult[];
   templates: Template[];
   documents: DocItem[];
   audit: Audit[];
@@ -381,6 +423,7 @@ export type FormId =
   | "frmUserManagement"
   | "frmAdminMain"
   | "frmDepartmentManagement"
+  | "frmKlinikaManagement"
   | "frmClinicManagement"
   | "frmEmployeeManagement"
   | "frmLaboratoryGroupManagement"
@@ -424,6 +467,7 @@ export type FormId =
   | "frmTherapyManagement"
   | "frmTherapyAdministration"
   | "frmDailyReport"
+  | "frmConsult"
   | "frmDischargeSummary"
   | "frmPatientDischarge"
   | "frmLaboratoryMain"
@@ -438,6 +482,7 @@ export type FormId =
   | "frmSelectDoctor"
   | "frmSelectDepartment"
   | "frmSelectClinic"
+  | "frmSelectKlinika"
   | "frmSelectDiagnosis"
   | "frmSelectMedication"
   | "frmSelectLaboratoryGroup"

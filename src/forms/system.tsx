@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { doctorsInClinic, filled, todayISO } from "@/bis/helpers";
+import { doctorsInClinic, doctorsInDept, filled, todayISO } from "@/bis/helpers";
 import { buildPrint, type PrintDoc } from "@/bis/print";
+import { printCurrentPaper } from "@/bis/print-page";
 import { useBis, useDb, useSession } from "@/bis/store";
 import type { FormProps } from "@/bis/types";
 import { dismiss, useWm } from "@/bis/wm";
@@ -259,7 +260,7 @@ export function FrmPrintPreview({ windowId, params }: FormProps) {
     <FormShell
       commands={
         <>
-          <Btn primary onClick={() => window.print()}>Ispis</Btn>
+          <Btn primary onClick={() => printCurrentPaper()}>Ispis</Btn>
           <Btn onClick={() => dismiss(windowId)}>Zatvori</Btn>
         </>
       }
@@ -325,7 +326,9 @@ export function FrmSelectPatient(props: FormProps) {
 
 export function FrmSelectDoctor(props: FormProps) {
   const db = useDb();
-  const list = props.params.clinicId ? doctorsInClinic(db, props.params.clinicId) : db.employees.filter((e) => e.active && e.profession === "liječnik");
+  const byClinic = props.params.clinicId ? doctorsInClinic(db, props.params.clinicId) : null;
+  const byDept = props.params.departmentId ? doctorsInDept(db, props.params.departmentId) : null;
+  const list = byClinic ?? byDept ?? db.employees.filter((e) => e.active && e.profession === "liječnik");
   return (
     <Choose
       {...props}
@@ -335,24 +338,37 @@ export function FrmSelectDoctor(props: FormProps) {
   );
 }
 
-export function FrmSelectDepartment(props: FormProps) {
+export function FrmSelectKlinika(props: FormProps) {
   const db = useDb();
   return (
     <Choose
       {...props}
       columns={[{ key: "c", title: "Oznaka" }, { key: "n", title: "Naziv" }]}
-      rows={db.departments.filter((d) => d.active).map((d) => ({ id: d.id, cells: [d.code, d.name] }))}
+      rows={db.klinike.filter((k) => k.active).map((k) => ({ id: k.id, cells: [k.code, k.name] }))}
+    />
+  );
+}
+
+export function FrmSelectDepartment(props: FormProps) {
+  const db = useDb();
+  const rows = db.departments.filter((d) => d.active && (!props.params.klinikaId || d.klinikaId === props.params.klinikaId));
+  return (
+    <Choose
+      {...props}
+      columns={[{ key: "c", title: "Oznaka" }, { key: "n", title: "Naziv" }, { key: "k", title: "Klinika" }]}
+      rows={rows.map((d) => ({ id: d.id, cells: [d.code, d.name, db.klinike.find((k) => k.id === d.klinikaId)?.name ?? ""] }))}
     />
   );
 }
 
 export function FrmSelectClinic(props: FormProps) {
   const db = useDb();
+  const allow = props.params.ids ? new Set(props.params.ids.split(",").filter(Boolean)) : null;
   return (
     <Choose
       {...props}
       columns={[{ key: "n", title: "Ambulanta" }, { key: "l", title: "Lokacija" }]}
-      rows={db.clinics.filter((c) => c.active).map((c) => ({ id: c.id, cells: [c.name, c.location] }))}
+      rows={db.clinics.filter((c) => c.active && (!allow || allow.has(c.id))).map((c) => ({ id: c.id, cells: [c.name, c.location] }))}
     />
   );
 }

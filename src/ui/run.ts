@@ -26,7 +26,7 @@ export async function run(setErrors: (e: string[]) => void, fn: () => void | Pro
 
 export async function saved(message = "Podaci su spremljeni.") {
   useWm.getState().setStatus(message);
-  await useWm.getState().openModal("frmConfirmation", { title: "BIS 98", message, mode: "ok" });
+  await useWm.getState().openModal("frmConfirmation", { title: "CIBIS", message, mode: "ok" });
 }
 
 export async function confirm(message: string, title = "Potvrda") {

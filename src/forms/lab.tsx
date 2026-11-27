@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { empName, fmtDateTime, labStillListed, patName, rangeFlag } from "@/bis/helpers";
 import { buildPrint } from "@/bis/print";
+import { printCurrentPaper } from "@/bis/print-page";
 import { useBis, useDb, useSession } from "@/bis/store";
 import type { FormProps, LabStatus } from "@/bis/types";
 import { dismiss, useWm } from "@/bis/wm";
@@ -455,7 +456,7 @@ export function FrmLaboratoryPrint({ params }: FormProps) {
     <FormShell
       commands={
         <>
-          <Btn primary onClick={() => window.print()}>Ispiši</Btn>
+          <Btn primary onClick={() => printCurrentPaper()}>Ispiši</Btn>
           <Btn onClick={() => useWm.getState().open("frmPrintPreview", { kind: "lab", id: params.requestId ?? "" })}>Pregled</Btn>
         </>
       }

@@ -115,7 +115,7 @@ export async function importLabCatalogFile() {
       const code = cell(row, ["oznaka", "kod", "code", "sifra"]);
       const groupCode = cell(row, ["grupa", "oznakagrupe", "kodgrupe", "group"]);
       const title = cell(row, ["naziv", "parametar", "name"]);
-      const abbr = cell(row, ["kratica", "skracenica", "abbr"]);
+      const abbr = cell(row, ["kratica", "skracenica", "abbr", "oznakaparametra"]);
       const refRange = cell(row, ["referentno", "referentniinterval", "raspon", "ref"]);
       const unit = cell(row, ["jedinica", "unit", "mjerna"]);
       const tip = cell(row, ["tip", "tiprezultata", "resulttype"]).toLowerCase();
@@ -125,7 +125,7 @@ export async function importLabCatalogFile() {
         params.push({
           groupCode: groupCode || code,
           name: title || abbr,
-          abbr: abbr || title,
+          abbr: abbr,
           refRange,
           resultType: tip.startsWith("opis") ? "opisni" : "brojčani",
           unit,
@@ -138,4 +138,43 @@ export async function importLabCatalogFile() {
   if (!groups.length && !params.length) throw new Error("U datoteci nema grupa ni parametara. Stupci: oznaka, naziv, opis, grupa, kratica, referentno, jedinica, tip.");
   const result = useBis.getState().importLabCatalog(groups, params);
   return `Uvezeno grupa: ${result.groups}, parametara: ${result.params}.`;
+}
+
+export async function importMkbFile() {
+  const book = await pickBook();
+  if (!book) return 0;
+  const XLSX = await import("xlsx");
+  const rows: { code: string; name: string; category: string }[] = [];
+  for (const name of book.SheetNames) {
+    const sheet = book.Sheets[name];
+    if (!sheet) continue;
+    for (const row of XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" })) {
+      const code = cell(row, ["sifra", "mkb", "kod", "code", "oznaka"]);
+      const title = cell(row, ["naziv", "dijagnoza", "name"]);
+      const category = cell(row, ["kategorija", "skupina", "category"]) || "Ostalo";
+      if (code && title) rows.push({ code, name: title, category });
+    }
+  }
+  if (!rows.length) throw new Error("U datoteci nema MKB šifri. Stupci: šifra, naziv, kategorija.");
+  return useBis.getState().importMkb(rows);
+}
+
+export async function importAtcFile() {
+  const book = await pickBook();
+  if (!book) return 0;
+  const XLSX = await import("xlsx");
+  const rows: { code: string; name: string; group: string; form: string }[] = [];
+  for (const name of book.SheetNames) {
+    const sheet = book.Sheets[name];
+    if (!sheet) continue;
+    for (const row of XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" })) {
+      const code = cell(row, ["atc", "sifra", "kod", "code", "oznaka"]);
+      const title = cell(row, ["naziv", "lijek", "name"]);
+      const group = cell(row, ["skupina", "grupa", "group"]) || "Ostalo";
+      const form = cell(row, ["oblik", "form"]);
+      if (code && title) rows.push({ code, name: title, group, form });
+    }
+  }
+  if (!rows.length) throw new Error("U datoteci nema ATC šifri. Stupci: šifra, naziv, skupina, oblik.");
+  return useBis.getState().importAtc(rows);
 }

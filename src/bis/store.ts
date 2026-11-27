@@ -5,17 +5,22 @@ import {
   ValError,
   activeHosp,
   doctorsInClinic,
+  freshInsuranceNo,
+  freshProtocol,
   jmbgOk,
   nextId,
   requireText,
   sexFromJmbg,
+  specialtyGenitive,
   todayISO,
 } from "./helpers";
 import { canAny, type Perm } from "./perms";
 import { buildSeed } from "./seed";
+import { fetchMkbCatalog } from "./mkb-catalog";
 import type {
   Atc,
   BedStatus,
+  Consult,
   DB,
   Discharge,
   Examination,
@@ -72,7 +77,9 @@ interface BisState {
   deleteUser: (id: string) => void;
   setUserActive: (id: string, active: boolean) => void;
   resetUserPassword: (id: string) => Promise<string>;
-  saveDepartment: (input: { id?: string; name: string; code: string; description: string; active: boolean }) => string;
+  saveKlinika: (input: { id?: string; name: string; code: string; description: string; active: boolean }) => string;
+  deleteKlinika: (id: string) => void;
+  saveDepartment: (input: { id?: string; klinikaId: string; name: string; code: string; description: string; active: boolean }) => string;
   deleteDepartment: (id: string) => void;
   saveClinic: (input: { id?: string; departmentId: string; name: string; code: string; location: string; active: boolean }) => string;
   deleteClinic: (id: string) => void;
@@ -84,6 +91,7 @@ interface BisState {
     profession: string;
     departmentId: string;
     departmentIds: string[];
+    klinikaIds: string[];
     clinicIds: string[];
     phone: string;
     active: boolean;
@@ -101,7 +109,7 @@ interface BisState {
   importAtc: (rows: Atc[]) => number;
   saveLabGroup: (input: { id?: string; name: string; code: string; description: string }) => string;
   deleteLabGroup: (id: string) => void;
-  saveLabParam: (input: { id?: string; groupId: string; name: string; refRange: string; resultType: "brojčani" | "opisni"; unit: string; active: boolean }) => string;
+  saveLabParam: (input: { id?: string; groupId: string; name: string; abbr: string; refRange: string; resultType: "brojčani" | "opisni"; unit: string; active: boolean }) => string;
   deleteLabParam: (id: string) => void;
   saveSettings: (input: DB["settings"]) => void;
   savePatient: (input: PatientInput) => string;
@@ -109,8 +117,8 @@ interface BisState {
   restorePatient: (id: string) => void;
   saveDocument: (input: { id?: string; patientId: string; title: string; kind: string; body: string }) => string;
   deleteDocument: (id: string) => void;
-  admitVisit: (input: { patientId: string; clinicId: string; doctorId: string; date: string; time: string; reason: string; noReferral?: boolean; referralRef?: string }) => string;
-  updateVisit: (input: { id: string; clinicId: string; doctorId: string; date: string; time: string; reason: string; noReferral?: boolean; referralRef?: string }) => void;
+  admitVisit: (input: { patientId: string; clinicId: string; doctorId: string; date: string; time: string; reason: string; noReferral?: boolean; referralLater?: boolean; referralRef?: string }) => string;
+  updateVisit: (input: { id: string; clinicId: string; doctorId: string; date: string; time: string; reason: string; noReferral?: boolean; referralLater?: boolean; referralRef?: string }) => void;
   deleteVisit: (id: string) => void;
   importPatients: (rows: PatientInput[]) => { added: number; skipped: string[] };
   setVisitStatus: (id: string, status: VisitStatus) => void;
@@ -125,8 +133,11 @@ interface BisState {
   sendLabToDoctor: (id: string) => void;
   releaseLab: (id: string) => void;
   importLabCatalog: (groups: { code: string; name: string; description: string }[], params: { groupCode: string; name: string; abbr: string; refRange: string; resultType: "brojčani" | "opisni"; unit: string }[]) => { groups: number; params: number };
-  admitHospital: (input: { patientId: string; departmentId: string; doctorId: string; roomId: string; bedId: string; reason: string; diagnosisCode: string; diagnosisName: string; note: string; noReferral?: boolean; referralRef?: string }) => string;
+  admitHospital: (input: { patientId: string; departmentId: string; klinikaId?: string; doctorId: string; roomId: string; bedId: string; reason: string; diagnosisCode: string; diagnosisName: string; note: string; noReferral?: boolean; referralLater?: boolean; referralRef?: string }) => string;
   moveBed: (hospitalizationId: string, roomId: string, bedId: string) => void;
+  transferWard: (hospitalizationId: string, departmentId: string, klinikaId: string, roomId: string, bedId: string) => void;
+  requestConsult: (input: { hospitalizationId: string; toDoctorId: string; toClinicId: string }) => string;
+  saveConsult: (input: Omit<Consult, "id" | "requestedAt" | "status" | "writtenAt" | "fromDoctorId" | "patientId" | "departmentId" | "specialty"> & { id: string }) => void;
   saveVital: (input: { id?: string; hospitalizationId: string; at: string; temperature: string; systolic: string; diastolic: string; pulse: string; respiration: string; spo2: string; note: string }) => string;
   deleteVital: (id: string) => void;
   saveTherapy: (input: Omit<Therapy, "id" | "status" | "doctorId"> & { id?: string; doctorId?: string }) => string;
@@ -136,6 +147,7 @@ interface BisState {
   saveDischarge: (input: Omit<Discharge, "id" | "at" | "doctorId" | "confirmed"> & { id?: string }) => string;
   confirmDischarge: (hospitalizationId: string) => void;
   linkHospitalReferral: (hospitalizationId: string, refNo: string) => void;
+  linkVisitReferral: (visitId: string, refNo: string) => void;
   saveTemplate: (input: { id?: string; name: string; category: string; body: string; shared: boolean }) => string;
   deleteTemplate: (id: string) => void;
   exportBackup: () => string;
@@ -166,24 +178,93 @@ function purgeArchived(db: DB) {
   db.therapyAdmins = db.therapyAdmins.filter((t) => keep(t.patientId));
   db.dailyReports = db.dailyReports.filter((d) => keep(d.patientId));
   db.discharges = db.discharges.filter((d) => keep(d.patientId));
+  db.consults = (db.consults ?? []).filter((d) => keep(d.patientId));
   db.documents = db.documents.filter((d) => keep(d.patientId));
+}
+
+let mkbBase: Map<string, Mkb> | null = null;
+
+function applyMkb(db: DB) {
+  if (!mkbBase) return;
+  const map = new Map<string, Mkb>();
+  for (const [code, m] of mkbBase) map.set(code, { code: m.code, name: m.name, category: m.category });
+  if (db.settings.mkbRev === 1) {
+    const deleted = new Set((db.settings.mkbDeleted ?? []).map((c) => c.toUpperCase()));
+    for (const code of deleted) map.delete(code);
+    for (const m of db.mkb) {
+      const code = m.code.trim().toUpperCase();
+      if (!code || deleted.has(code)) continue;
+      map.set(code, { code, name: m.name.trim(), category: m.category?.trim() || "Ostalo" });
+    }
+  }
+  db.mkb = [...map.values()].sort((a, b) => a.code.localeCompare(b.code, "hr"));
+  db.settings.mkbRev = 1;
+}
+
+function packMkb(list: Mkb[]) {
+  const upserts: Mkb[] = [];
+  const seen = new Set<string>();
+  const base = mkbBase;
+  if (!base) return { upserts: list, deleted: list.length > 3000 ? [] : undefined as string[] | undefined };
+  for (const m of list) {
+    const code = m.code.toUpperCase();
+    seen.add(code);
+    const b = base.get(code);
+    if (!b || b.name !== m.name || b.category !== m.category) upserts.push({ code, name: m.name, category: m.category });
+  }
+  const deleted: string[] = [];
+  for (const code of base.keys()) if (!seen.has(code)) deleted.push(code);
+  return { upserts, deleted };
 }
 
 export function normalizeDb(db: DB) {
   db.settings.places = db.settings.places ?? [];
-  for (const p of db.patients) {
-    if (p.archived && !p.archivedAt) p.archivedAt = new Date().toISOString();
-    if (!p.archivedAt) p.archivedAt = "";
+  if (!db.settings.systemName || db.settings.systemName.includes("BIS")) {
+    db.settings.systemName = "CIBIS — Centralni integrirani bolnički informacijski sustav";
   }
+  db.klinike = db.klinike ?? [];
+  if (!db.klinike.length) {
+    db.klinike = [
+      { id: "K0001", code: "PED", name: "Klinika za pedijatriju", description: "Dječja klinika.", active: true },
+      { id: "K0002", code: "INT", name: "Klinika za internu medicinu", description: "Interna klinika.", active: true },
+      { id: "K0003", code: "KIR", name: "Kirurška klinika", description: "Kirurška klinika.", active: true },
+    ];
+  }
+  const kOf = (deptId: string) => {
+    if (deptId === "D0001" || deptId === "D0003") return "K0001";
+    if (deptId === "D0005") return "K0003";
+    return "K0002";
+  };
+  for (const d of db.departments) {
+    if (!d.klinikaId || !db.klinike.some((k) => k.id === d.klinikaId)) d.klinikaId = kOf(d.id);
+  }
+  const maxK = db.klinike.reduce((n, k) => Math.max(n, Number(k.id.replace(/\D/g, "")) || 0), 0);
+  db.seq.K = Math.max(db.seq.K ?? 1, maxK + 1);
   for (const e of db.employees) {
     if (!e.clinicIds) {
       const u = db.users.find((x) => x.employeeId === e.id);
       e.clinicIds = u ? [...u.clinicIds] : [];
     }
+    if (!e.departmentIds?.length) e.departmentIds = e.departmentId ? [e.departmentId] : [];
+    if (!e.klinikaIds?.length) {
+      e.klinikaIds = [...new Set(e.departmentIds.map((id) => db.departments.find((d) => d.id === id)?.klinikaId).filter((x): x is string => !!x))];
+    }
+  }
+  for (const u of db.users) {
+    if (!u.klinikaIds?.length) {
+      const emp = db.employees.find((e) => e.id === u.employeeId);
+      u.klinikaIds = emp?.klinikaIds ? [...emp.klinikaIds] : [];
+    }
+  }
+  db.consults = db.consults ?? [];
+  for (const p of db.patients) {
+    if (p.archived && !p.archivedAt) p.archivedAt = new Date().toISOString();
+    if (!p.archivedAt) p.archivedAt = "";
   }
   for (const v of db.visits) {
     if (!v.referralId) v.referralId = "";
-    if (v.noReferral == null) v.noReferral = !v.referralId;
+    if (v.referralLater == null) v.referralLater = false;
+    if (v.noReferral == null) v.noReferral = !v.referralId && !v.referralLater;
   }
   for (const r of db.referrals) {
     if (!r.kind) r.kind = "ambulanta";
@@ -192,12 +273,63 @@ export function normalizeDb(db: DB) {
   }
   for (const h of db.hospitalizations) {
     if (!h.referralId) h.referralId = "";
+    if (h.referralLater == null) h.referralLater = false;
+    if (!h.klinikaId) h.klinikaId = db.departments.find((d) => d.id === h.departmentId)?.klinikaId ?? "";
   }
   for (const r of db.labRequests) {
     if (!r.releasedAt) r.releasedAt = "";
   }
   for (const p of db.labParams) {
     if (!p.abbr) p.abbr = "";
+  }
+  if (!db.settings.cibisSlim) {
+    const seedIds = new Set(["P0001", "P0002", "P0003", "P0004", "P0005", "P0006", "P0007", "P0008", "P0009", "P0010"]);
+    const custom = db.patients.filter((p) => !seedIds.has(p.id));
+    const keep = custom.length
+      ? [...custom].sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))[0]!.id
+      : db.patients.find((p) => p.id === "P0001")?.id ?? db.patients[0]?.id ?? "";
+    const drop = new Set(db.patients.filter((p) => p.id !== keep).map((p) => p.id));
+    if (drop.size) {
+      const ok = (id: string) => !drop.has(id);
+      db.patients = db.patients.filter((p) => ok(p.id));
+      db.visits = db.visits.filter((v) => ok(v.patientId));
+      db.examinations = db.examinations.filter((e) => ok(e.patientId));
+      db.diagnoses = db.diagnoses.filter((d) => ok(d.patientId));
+      db.labRequests = db.labRequests.filter((r) => ok(r.patientId));
+      const reqIds = new Set(db.labRequests.map((r) => r.id));
+      db.labResults = db.labResults.filter((r) => reqIds.has(r.requestId));
+      db.referrals = db.referrals.filter((r) => ok(r.patientId));
+      db.hospitalizations = db.hospitalizations.filter((h) => ok(h.patientId));
+      db.vitals = db.vitals.filter((v) => ok(v.patientId));
+      db.therapies = db.therapies.filter((t) => ok(t.patientId));
+      db.therapyAdmins = db.therapyAdmins.filter((t) => ok(t.patientId));
+      db.dailyReports = db.dailyReports.filter((d) => ok(d.patientId));
+      db.discharges = db.discharges.filter((d) => ok(d.patientId));
+      db.consults = db.consults.filter((c) => ok(c.patientId));
+      db.documents = db.documents.filter((d) => ok(d.patientId));
+      const busy = new Set(db.hospitalizations.filter((h) => h.status === "aktivna").map((h) => h.bedId));
+      for (const b of db.beds) {
+        if (b.status === "zauzet" && !busy.has(b.id)) b.status = "slobodan";
+      }
+    }
+    if (seedIds.has(keep)) {
+      db.visits = [];
+      db.examinations = [];
+      db.diagnoses = [];
+      db.labRequests = [];
+      db.labResults = [];
+      db.referrals = [];
+      db.hospitalizations = [];
+      db.vitals = [];
+      db.therapies = [];
+      db.therapyAdmins = [];
+      db.dailyReports = [];
+      db.discharges = [];
+      db.consults = [];
+      db.documents = [];
+      for (const b of db.beds) if (b.status === "zauzet") b.status = "slobodan";
+    }
+    db.settings.cibisSlim = true;
   }
   for (const ex of db.examinations) {
     const linked = db.visits.find((v) => v.id === ex.visitId || v.examinationId === ex.id);
@@ -225,10 +357,11 @@ export function normalizeDb(db: DB) {
     ex.visitId = vid;
   }
   purgeArchived(db);
+  applyMkb(db);
   return db;
 }
 
-function claimReferral(db: DB, refNo: string, patientId: string, kind: "ambulanta" | "hospitalizacija") {
+function claimReferral(db: DB, refNo: string, patientId: string, kind: "ambulanta" | "hospitalizacija", currentId = "") {
   const q = refNo.trim().toLowerCase();
   const r = db.referrals.find((x) => x.id.toLowerCase() === q || (x.refNo || x.id).toLowerCase() === q);
   if (!r) throw new ValError([`Uputnica ${refNo.trim() || "—"} nije pronađena.`]);
@@ -238,6 +371,7 @@ function claimReferral(db: DB, refNo: string, patientId: string, kind: "ambulant
   }
   if (r.patientId !== patientId) throw new ValError(["Uputnica nije izdana za ovog pacijenta."]);
   if (r.status === "otkazana") throw new ValError(["Uputnica je otkazana."]);
+  if (r.status === "realizirana" && r.id !== currentId) throw new ValError(["Uputnica je već iskorištena i ne može se ponovno upisati."]);
   r.status = "realizirana";
   return r;
 }
@@ -305,7 +439,7 @@ export const useBis = create<BisState>()(
           if (!user.active) throw new Error("Račun je deaktiviran. Obratite se administratoru.");
           const session = sessionOf(db, user.id);
           const next = normalizeDb(structuredClone(db));
-          audit(next, session, "Prijava", "korisnik", user.id, "Uspješna prijava u BIS 98.");
+          audit(next, session, "Prijava", "korisnik", user.id, "Uspješna prijava u CIBIS.");
           set({ db: next, session });
           return session;
         },
@@ -439,24 +573,58 @@ export const useBis = create<BisState>()(
           return temp;
         },
 
+        saveKlinika: (input) => {
+          let id = input.id ?? "";
+          commit(["admin.org"], (db, session) => {
+            const msgs: string[] = [];
+            requireText(msgs, input.name, "Naziv klinike");
+            requireText(msgs, input.code, "Oznaka klinike");
+            const code = input.code.trim().toUpperCase();
+            if (db.klinike.some((k) => k.code.toLowerCase() === code.toLowerCase() && k.id !== input.id)) msgs.push("Oznaka klinike već postoji.");
+            if (msgs.length) throw new ValError(msgs);
+            if (input.id) {
+              const k = db.klinike.find((x) => x.id === input.id);
+              if (!k) throw new Error("Klinika nije pronađena.");
+              Object.assign(k, { name: input.name.trim(), code, description: input.description.trim(), active: input.active });
+              id = k.id;
+            } else {
+              id = nextId(db, "K");
+              db.klinike.push({ id, name: input.name.trim(), code, description: input.description.trim(), active: input.active });
+            }
+            audit(db, session, input.id ? "Izmjena" : "Novi zapis", "klinika", id, input.name.trim());
+          });
+          return id;
+        },
+
+        deleteKlinika: (id) => {
+          commit(["admin.org"], (db, session) => {
+            if (db.departments.some((d) => d.klinikaId === id)) throw new Error("Klinika ima odjele. Prvo ih premjestite ili uklonite.");
+            const k = db.klinike.find((x) => x.id === id);
+            if (!k) throw new Error("Klinika nije pronađena.");
+            db.klinike = db.klinike.filter((x) => x.id !== id);
+            audit(db, session, "Brisanje", "klinika", id, k.name);
+          });
+        },
+
         saveDepartment: (input) => {
           let id = input.id ?? "";
           commit(["admin.org"], (db, session) => {
             const msgs: string[] = [];
             requireText(msgs, input.name, "Naziv odjela");
             requireText(msgs, input.code, "Oznaka odjela");
+            if (!input.klinikaId) msgs.push("Klinika je obavezna.");
             const code = input.code.trim().toUpperCase();
             if (db.departments.some((d) => d.code.toLowerCase() === code.toLowerCase() && d.id !== input.id)) msgs.push("Oznaka odjela već postoji.");
             if (msgs.length) throw new ValError(msgs);
             if (input.id) {
               const d = db.departments.find((x) => x.id === input.id);
               if (!d) throw new Error("Odjel nije pronađen.");
-              Object.assign(d, { name: input.name.trim(), code, description: input.description.trim(), active: input.active });
+              Object.assign(d, { name: input.name.trim(), code, klinikaId: input.klinikaId, description: input.description.trim(), active: input.active });
               id = d.id;
               audit(db, session, "Izmjena", "odjel", id, d.name);
             } else {
               id = nextId(db, "D");
-              db.departments.push({ id, name: input.name.trim(), code, description: input.description.trim(), active: input.active });
+              db.departments.push({ id, klinikaId: input.klinikaId, name: input.name.trim(), code, description: input.description.trim(), active: input.active });
               audit(db, session, "Novi zapis", "odjel", id, input.name.trim());
             }
           });
@@ -530,6 +698,8 @@ export const useBis = create<BisState>()(
                 title: input.title.trim(),
                 profession: input.profession,
                 departmentId: input.departmentId,
+                departmentIds: input.departmentIds.length ? input.departmentIds : [input.departmentId],
+                klinikaIds: input.klinikaIds,
                 clinicIds: input.clinicIds,
                 phone: input.phone.trim(),
                 active: input.active,
@@ -537,6 +707,7 @@ export const useBis = create<BisState>()(
               id = e.id;
               const linked = db.users.find((u) => u.employeeId === id);
               if (linked) {
+                linked.klinikaIds = [...input.klinikaIds];
                 linked.clinicIds = [...input.clinicIds];
                 linked.departmentIds = input.departmentIds.length ? [...input.departmentIds] : [input.departmentId];
               }
@@ -550,6 +721,8 @@ export const useBis = create<BisState>()(
                 title: input.title.trim(),
                 profession: input.profession,
                 departmentId: input.departmentId,
+                departmentIds: input.departmentIds.length ? input.departmentIds : [input.departmentId],
+                klinikaIds: input.klinikaIds,
                 clinicIds: input.clinicIds,
                 phone: input.phone.trim(),
                 active: input.active,
@@ -800,11 +973,11 @@ export const useBis = create<BisState>()(
             if (input.id) {
               const p = db.labParams.find((x) => x.id === input.id);
               if (!p) throw new Error("Parametar nije pronađen.");
-              Object.assign(p, { groupId: input.groupId, name: input.name.trim(), refRange: input.refRange.trim(), resultType: input.resultType, unit: input.unit.trim(), active: input.active });
+              Object.assign(p, { groupId: input.groupId, name: input.name.trim(), abbr: input.abbr.trim(), refRange: input.refRange.trim(), resultType: input.resultType, unit: input.unit.trim(), active: input.active });
               id = p.id;
             } else {
               id = nextId(db, "LP");
-              db.labParams.push({ id, groupId: input.groupId, name: input.name.trim(), refRange: input.refRange.trim(), resultType: input.resultType, unit: input.unit.trim(), active: input.active });
+              db.labParams.push({ id, groupId: input.groupId, name: input.name.trim(), abbr: input.abbr.trim(), refRange: input.refRange.trim(), resultType: input.resultType, unit: input.unit.trim(), active: input.active });
             }
             audit(db, session, input.id ? "Izmjena" : "Novi zapis", "lab-parametar", id, input.name.trim());
           });
@@ -853,6 +1026,8 @@ export const useBis = create<BisState>()(
             if (input.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) msgs.push("E-mail nije ispravan.");
             const jmbg = input.jmbg.trim();
             if (db.patients.some((p) => p.jmbg === jmbg && p.id !== input.id && !p.archived)) msgs.push("Pacijent s istim JMBG-om već postoji.");
+            const insuranceNo = input.insuranceNo.trim() || freshInsuranceNo(new Set(db.patients.filter((p) => p.id !== input.id).map((p) => p.insuranceNo)));
+            if (db.patients.some((p) => p.insuranceNo === insuranceNo && p.id !== input.id)) msgs.push("Broj osiguranika već postoji.");
             if (msgs.length) throw new ValError(msgs);
             const data = {
               firstName: input.firstName.trim(),
@@ -872,7 +1047,7 @@ export const useBis = create<BisState>()(
               guardianPhone: input.guardianPhone.trim(),
               guardianRelation: input.guardianRelation.trim(),
               insurance: input.insurance.trim(),
-              insuranceNo: input.insuranceNo.trim(),
+              insuranceNo,
               notes: input.notes.trim(),
             };
             rememberPlace(db, data.city, data.postal);
@@ -959,15 +1134,19 @@ export const useBis = create<BisState>()(
             const onEmployee = db.employees.some((e) => e.id === input.doctorId && e.clinicIds?.includes(input.clinicId));
             if (input.doctorId && !allowedDoctors.includes(input.doctorId) && !onEmployee) msgs.push("Liječnik nije dodijeljen odabranoj ambulanti.");
             let referralId = "";
-            if (input.noReferral) {
+            const later = !!input.referralLater && !input.noReferral;
+            if (input.noReferral || later) {
               referralId = "";
-            } else {
-              if (!input.referralRef?.trim()) msgs.push("Upišite REF uputnice ili označite dolazak bez uputnice.");
+            } else if (!input.referralRef?.trim()) {
+              msgs.push("Upišite REF uputnice, označite dolazak bez uputnice ili da će uputnica biti donesena naknadno.");
             }
             if (msgs.length) throw new ValError(msgs);
-            if (!input.noReferral) {
+            if (!input.noReferral && !later) {
               const ref = claimReferral(db, input.referralRef ?? "", input.patientId, "ambulanta");
               referralId = ref.id;
+              if (ref.toDoctorId && ref.toDoctorId !== input.doctorId) {
+                throw new ValError(["Uputnica je izdana drugom liječniku."]);
+              }
             }
             id = nextId(db, "V");
             db.visits.unshift({
@@ -982,6 +1161,7 @@ export const useBis = create<BisState>()(
               examinationId: "",
               referralId,
               noReferral: !!input.noReferral,
+              referralLater: later,
             });
             audit(db, session, "Prijem", "posjet", id, patient ? `${patient.lastName} ${patient.firstName}` : id);
           });
@@ -1001,17 +1181,24 @@ export const useBis = create<BisState>()(
             if (!allowedDoctors.includes(input.doctorId) && !onEmployee) throw new Error("Liječnik nije dodijeljen odabranoj ambulanti.");
             let referralId = v.referralId ?? "";
             let noReferral = v.noReferral ?? !referralId;
-            if (input.noReferral != null || input.referralRef != null) {
+            let referralLater = v.referralLater ?? false;
+            if (input.noReferral != null || input.referralLater != null || input.referralRef != null) {
               if (input.noReferral) {
                 referralId = "";
                 noReferral = true;
+                referralLater = false;
+              } else if (input.referralLater && !input.referralRef?.trim()) {
+                referralId = "";
+                noReferral = false;
+                referralLater = true;
               } else if (input.referralRef?.trim()) {
-                const ref = claimReferral(db, input.referralRef, v.patientId, "ambulanta");
+                const ref = claimReferral(db, input.referralRef, v.patientId, "ambulanta", v.referralId || "");
                 referralId = ref.id;
                 noReferral = false;
+                referralLater = false;
               }
             }
-            Object.assign(v, { clinicId: input.clinicId, doctorId: input.doctorId, date: input.date, time: input.time, reason: input.reason.trim(), referralId, noReferral });
+            Object.assign(v, { clinicId: input.clinicId, doctorId: input.doctorId, date: input.date, time: input.time, reason: input.reason.trim(), referralId, noReferral, referralLater });
             audit(db, session, "Izmjena", "posjet", v.id, v.reason);
           });
         },
@@ -1087,6 +1274,9 @@ export const useBis = create<BisState>()(
             const v = db.visits.find((x) => x.id === id);
             if (!v) throw new Error("Posjet nije pronađen.");
             if (v.status === "završeno" && status !== "završeno") throw new Error("Završeni posjet ne može se vratiti. Otvorite nalaz.");
+            if (status === "završeno" && v.referralLater && !v.referralId) {
+              throw new Error("Otpust iz čekaonice nije moguć dok se ne upiše REF uputnice. Otvorite karton pacijenta, karticu Iskorištene uputnice.");
+            }
             v.status = status;
             audit(db, session, "Status", "posjet", id, status);
           });
@@ -1142,7 +1332,7 @@ export const useBis = create<BisState>()(
               id = ex.id;
             } else {
               id = nextId(db, "EX");
-              const number = `AMB-${id.slice(2)}`;
+              const number = freshProtocol(new Set(db.examinations.map((e) => e.number)));
               db.examinations.unshift({
                 id,
                 visitId: input.visitId,
@@ -1181,7 +1371,8 @@ export const useBis = create<BisState>()(
               const visit = db.visits.find((v) => v.id === input.visitId);
               if (visit) {
                 visit.examinationId = id;
-                visit.status = input.status === "završen" ? "završeno" : "u tijeku";
+                const waitsReferral = !!(visit.referralLater && !visit.referralId);
+                visit.status = waitsReferral ? "u tijeku" : input.status === "završen" ? "završeno" : "u tijeku";
                 visit.doctorId = input.doctorId;
                 visit.clinicId = input.clinicId;
               }
@@ -1503,12 +1694,17 @@ export const useBis = create<BisState>()(
             if (room && room.departmentId !== input.departmentId) msgs.push("Soba ne pripada odabranom odjelu.");
             if (bed && bed.status !== "slobodan" && bed.status !== "rezerviran") msgs.push("Krevet nije slobodan.");
             let referralId = "";
-            if (!input.noReferral) {
-              if (!input.referralRef?.trim()) msgs.push("Upišite REF uputnice za hospitalizaciju ili označite prijem bez uputnice.");
+            const later = !!input.referralLater && !input.noReferral;
+            if (!input.noReferral && !later) {
+              if (!input.referralRef?.trim()) msgs.push("Upišite REF uputnice, označite prijem bez uputnice ili da će uputnica biti donesena naknadno.");
             }
             if (msgs.length) throw new ValError(msgs);
-            if (!input.noReferral) {
-              referralId = claimReferral(db, input.referralRef ?? "", input.patientId, "hospitalizacija").id;
+            if (!input.noReferral && !later) {
+              const ref = claimReferral(db, input.referralRef ?? "", input.patientId, "hospitalizacija");
+              referralId = ref.id;
+              if (ref.toDoctorId && input.doctorId && ref.toDoctorId !== input.doctorId) {
+                throw new ValError(["Uputnica je izdana drugom liječniku."]);
+              }
             }
             id = nextId(db, "H");
             const now = new Date().toISOString();
@@ -1516,6 +1712,7 @@ export const useBis = create<BisState>()(
               id,
               patientId: input.patientId,
               departmentId: input.departmentId,
+              klinikaId: input.klinikaId || db.departments.find((d) => d.id === input.departmentId)?.klinikaId || "",
               doctorId: input.doctorId,
               roomId: input.roomId,
               bedId: input.bedId,
@@ -1528,6 +1725,8 @@ export const useBis = create<BisState>()(
               dischargedAt: "",
               dischargeId: "",
               referralId,
+              noReferral: !!input.noReferral,
+              referralLater: later,
             });
             if (bed) bed.status = "zauzet";
             db.diagnoses.push({
@@ -1561,6 +1760,92 @@ export const useBis = create<BisState>()(
             h.roomId = roomId;
             h.bedId = bedId;
             audit(db, session, "Krevet", "hospitalizacija", h.id, `${room.code}/${bed.code}`);
+          });
+        },
+
+        transferWard: (hospitalizationId, departmentId, klinikaId, roomId, bedId) => {
+          commit(["hosp.admit", "hosp.doctor"], (db, session) => {
+            const h = db.hospitalizations.find((x) => x.id === hospitalizationId);
+            if (!h || h.status !== "aktivna") throw new Error("Aktivna hospitalizacija nije pronađena.");
+            const bed = db.beds.find((b) => b.id === bedId);
+            const room = db.rooms.find((r) => r.id === roomId);
+            if (!bed || !room || bed.roomId !== room.id) throw new Error("Krevet ne pripada sobi.");
+            if (room.departmentId !== departmentId) throw new Error("Soba nije na odabranom odjelu.");
+            if (bed.id !== h.bedId && bed.status !== "slobodan" && bed.status !== "rezerviran") throw new Error("Odabrani krevet nije slobodan.");
+            const old = db.beds.find((b) => b.id === h.bedId);
+            if (old && old.id !== bed.id) old.status = "slobodan";
+            bed.status = "zauzet";
+            h.departmentId = departmentId;
+            h.klinikaId = klinikaId || db.departments.find((d) => d.id === departmentId)?.klinikaId || h.klinikaId;
+            h.roomId = roomId;
+            h.bedId = bedId;
+            audit(db, session, "Premještaj", "hospitalizacija", h.id, db.departments.find((d) => d.id === departmentId)?.name ?? departmentId);
+          });
+        },
+
+        requestConsult: (input) => {
+          let id = "";
+          commit(["hosp.doctor"], (db, session) => {
+            const h = db.hospitalizations.find((x) => x.id === input.hospitalizationId);
+            if (!h || h.status !== "aktivna") throw new Error("Aktivna hospitalizacija nije pronađena.");
+            if (session.role === "lijecnik" && h.doctorId !== session.employeeId && session.role === "lijecnik") {
+              /* vodeći liječnik ili drugi liječnik odjela smije zatražiti */
+            }
+            if (!input.toDoctorId || !input.toClinicId) throw new ValError(["Odaberite ambulantu i liječnika konzilijarnog pregleda."]);
+            const clinic = db.clinics.find((c) => c.id === input.toClinicId);
+            if (!clinic) throw new Error("Ambulanta nije pronađena.");
+            id = nextId(db, "KZ");
+            db.consults.unshift({
+              id,
+              hospitalizationId: h.id,
+              patientId: h.patientId,
+              departmentId: h.departmentId,
+              fromDoctorId: session.employeeId,
+              toDoctorId: input.toDoctorId,
+              toClinicId: input.toClinicId,
+              requestedAt: new Date().toISOString(),
+              status: "zatražen",
+              anamnesis: "",
+              clinical: "",
+              opinion: "",
+              recommendation: "",
+              therapy: "",
+              diagnosisCode: "",
+              diagnosisName: "",
+              specialty: specialtyGenitive(clinic.name),
+              writtenAt: "",
+            });
+            audit(db, session, "Konzilij", "hospitalizacija", h.id, clinic.name);
+          });
+          return id;
+        },
+
+        saveConsult: (input) => {
+          commit(["hosp.doctor"], (db, session) => {
+            const c = db.consults.find((x) => x.id === input.id);
+            if (!c || c.status === "završen") throw new Error("Zahtjev za konzilijarni pregled nije otvoren.");
+            if (session.role === "lijecnik" && c.toDoctorId !== session.employeeId) throw new Error("Konzilijarni pregled piše liječnik kojem je zahtjev upućen.");
+            const mine = db.users.find((u) => u.id === session.userId)?.clinicIds ?? [];
+            if (session.role !== "administrator" && !mine.includes(input.toClinicId)) throw new Error("Možete pisati samo iz vlastite ambulante.");
+            const clinic = db.clinics.find((x) => x.id === input.toClinicId);
+            if (!clinic) throw new Error("Ambulanta nije pronađena.");
+            const msgs: string[] = [];
+            if (!input.anamnesis.trim() && !input.clinical.trim()) msgs.push("Unesite anamnezu ili status i klinički pregled.");
+            if (msgs.length) throw new ValError(msgs);
+            Object.assign(c, {
+              toClinicId: input.toClinicId,
+              anamnesis: input.anamnesis.trim(),
+              clinical: input.clinical.trim(),
+              opinion: input.opinion.trim(),
+              recommendation: input.recommendation.trim(),
+              therapy: input.therapy.trim(),
+              diagnosisCode: input.diagnosisCode,
+              diagnosisName: input.diagnosisName,
+              specialty: specialtyGenitive(clinic.name),
+              status: "završen",
+              writtenAt: new Date().toISOString(),
+            });
+            audit(db, session, "Konzilijarni pregled", "hospitalizacija", c.hospitalizationId, `Konzilijarni pregled ${c.specialty}`);
           });
         },
 
@@ -1836,13 +2121,29 @@ export const useBis = create<BisState>()(
         },
 
         linkHospitalReferral: (hospitalizationId, refNo) => {
-          commit(["hosp.admit", "hosp.doctor"], (db, session) => {
+          commit(["hosp.admit", "hosp.doctor", "clinic.work", "patient.write"], (db, session) => {
             const h = db.hospitalizations.find((x) => x.id === hospitalizationId);
             if (!h) throw new Error("Hospitalizacija nije pronađena.");
             if (h.status !== "aktivna") throw new Error("Uputnica se veže samo na aktivnu hospitalizaciju.");
             const ref = claimReferral(db, refNo, h.patientId, "hospitalizacija");
             h.referralId = ref.id;
+            h.referralLater = false;
+            h.noReferral = false;
             audit(db, session, "Uputnica", "hospitalizacija", h.id, ref.refNo || ref.id);
+          });
+        },
+
+        linkVisitReferral: (visitId, refNo) => {
+          commit(["clinic.work", "patient.write"], (db, session) => {
+            const v = db.visits.find((x) => x.id === visitId);
+            if (!v) throw new Error("Posjet nije pronađen.");
+            if (v.noReferral && !v.referralLater) throw new Error("Posjet je označen kao dolazak bez uputnice.");
+            if (v.referralId && !v.referralLater) throw new Error("Uputnica je već upisana za ovaj pregled.");
+            const ref = claimReferral(db, refNo, v.patientId, "ambulanta", v.referralId || "");
+            v.referralId = ref.id;
+            v.referralLater = false;
+            v.noReferral = false;
+            audit(db, session, "Uputnica", "posjet", v.id, ref.refNo || ref.id);
           });
         },
 
@@ -1898,7 +2199,7 @@ export const useBis = create<BisState>()(
               throw new ValError(["Datoteka nije valjani JSON."]);
             }
           }
-          if (!isDb(parsed)) throw new ValError(["Datoteka nije valjana sigurnosna kopija BIS 98."]);
+          if (!isDb(parsed)) throw new ValError(["Datoteka nije valjana sigurnosna kopija CIBIS."]);
           const db = structuredClone(parsed);
           if (!db.users.some((u) => u.id === session.userId && u.active)) {
             throw new Error("Kopija ne sadrži vaš aktivni račun. Vraćanje je odbijeno da ne ostanete zaključani.");
@@ -1921,7 +2222,19 @@ export const useBis = create<BisState>()(
     {
       name: "bis98-db",
       version: 1,
-      partialize: (s) => ({ db: s.db }) as unknown as BisState,
+      partialize: (s) => {
+        const packed = packMkb(s.db.mkb);
+        const db = {
+          ...s.db,
+          mkb: packed.upserts,
+          settings: {
+            ...s.db.settings,
+            ...(mkbBase ? { mkbRev: 1 as const, mkbDeleted: packed.deleted ?? [] } : {}),
+          },
+        };
+        if (!mkbBase && s.db.mkb.length > 3000) db.mkb = [];
+        return { db } as unknown as BisState;
+      },
       merge: (persisted, current) => {
         const p = persisted as Partial<BisState> | undefined;
         const db = p && isDb(p.db) ? normalizeDb(p.db) : current.db;
@@ -1937,4 +2250,20 @@ export function useDb() {
 
 export function useSession() {
   return useBis((s) => s.session);
+}
+
+export function installEmbeddedMkb() {
+  if (mkbBase) return;
+  void fetchMkbCatalog()
+    .then((rows) => {
+      mkbBase = new Map(rows.map((m) => [m.code.toUpperCase(), { code: m.code.toUpperCase(), name: m.name, category: m.category }]));
+      useBis.setState((s) => {
+        const db = structuredClone(s.db);
+        applyMkb(db);
+        return { db };
+      });
+    })
+    .catch(() => {
+      mkbBase = null;
+    });
 }
