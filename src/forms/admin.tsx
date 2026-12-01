@@ -863,8 +863,8 @@ export function FrmMKBManagement({ windowId }: FormProps) {
 export function FrmATCManagement({ windowId }: FormProps) {
   const db = useDb();
   const write = useFlags().codes;
+  const [rowId, setRowId] = useState("");
   const [code, setCode] = useState("");
-  const [original, setOriginal] = useState("");
   const [name, setName] = useState("");
   const [group, setGroup] = useState("Ostalo");
   const [form, setForm] = useState("");
@@ -872,13 +872,17 @@ export function FrmATCManagement({ windowId }: FormProps) {
   const [editing, setEditing] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   useDirtyFlag(windowId, editing);
-  const groups = [...new Set(db.atc.map((a) => a.group))];
-  const rows = db.atc.filter((a) => (a.code + a.name + a.group).toLowerCase().includes(q.toLowerCase())).map((a) => ({ id: a.code, ...a }));
+  const needle = q.trim().toLowerCase();
+  const matched = needle
+    ? db.atc.filter((a) => (a.code + " " + a.name + " " + a.group + " " + a.form).toLowerCase().includes(needle))
+    : db.atc;
+  const rows = matched.slice(0, 200).map((a) => ({ id: a.id || a.code, ...a }));
+  const groups = [...new Set(matched.slice(0, 400).map((a) => a.group))];
   function load(id: string) {
-    const a = db.atc.find((x) => x.code === id);
+    const a = db.atc.find((x) => (x.id || x.code) === id);
     if (!a) return;
+    setRowId(a.id || a.code);
     setCode(a.code);
-    setOriginal(a.code);
     setName(a.name);
     setGroup(a.group);
     setForm(a.form);
@@ -891,30 +895,31 @@ export function FrmATCManagement({ windowId }: FormProps) {
           canMutate={write}
           canSave={editing}
           onNew={() => {
+            setRowId("");
             setCode("");
-            setOriginal("");
             setName("");
             setGroup("Ostalo");
             setForm("");
             setEditing(true);
           }}
-          onEdit={() => original && setEditing(true)}
-          onUndo={() => (original ? load(original) : setEditing(false))}
+          onEdit={() => rowId && setEditing(true)}
+          onUndo={() => (rowId ? load(rowId) : setEditing(false))}
           onRefresh={() => setQ("")}
           onClose={() => dismiss(windowId)}
           onSave={() =>
             void run(setErrors, async () => {
-              useBis.getState().saveAtc({ code, name, group, form, originalCode: original || undefined });
-              setOriginal(code.trim().toUpperCase());
+              const id = rowId || `U${Date.now()}`;
+              useBis.getState().saveAtc({ id, code, name, group, form });
+              setRowId(id);
               setEditing(false);
               await saved();
             })
           }
           onDelete={() =>
             void run(setErrors, async () => {
-              if (!original || !(await confirm("Obrisati lijek iz šifrarnika?"))) return;
-              useBis.getState().deleteAtc(original);
-              setOriginal("");
+              if (!rowId || !(await confirm("Obrisati lijek iz šifrarnika?"))) return;
+              useBis.getState().deleteAtc(rowId);
+              setRowId("");
               setEditing(false);
             })
           }
@@ -936,8 +941,9 @@ export function FrmATCManagement({ windowId }: FormProps) {
     >
       <ErrBox errors={errors} />
       <Field label="Pretraživanje">
-        <Txt value={q} onChange={setQ} />
+        <Txt value={q} onChange={setQ} placeholder="ATC, naziv ili INN, npr. A02BC ili omeprazol" />
       </Field>
+      <p className="hint">Ugrađen ATC: {db.atc.length} lijekova. {needle ? `Pronađeno ${matched.length}, prikazano ${rows.length}.` : "Upišite šifru, zaštićeni naziv ili INN."}</p>
       <div className="cols">
         <Field label="ATC šifra">
           <Txt value={code} disabled={!editing} onChange={setCode} />
@@ -946,7 +952,7 @@ export function FrmATCManagement({ windowId }: FormProps) {
           <Txt value={name} disabled={!editing} onChange={setName} />
         </Field>
         <Field label="ATC skupina">
-          <Cmb value={group} disabled={!editing} onChange={setGroup} options={[...new Set(["Ostalo", ...groups])].map((g) => ({ value: g, label: g }))} />
+          <Cmb value={group} disabled={!editing} onChange={setGroup} options={[...new Set(["Ostalo", group, ...groups])].map((g) => ({ value: g, label: g }))} />
         </Field>
         <Field label="Oblik">
           <Txt value={form} disabled={!editing} onChange={setForm} />
@@ -961,7 +967,7 @@ export function FrmATCManagement({ windowId }: FormProps) {
             { key: "f", title: "Oblik", value: (r) => r.form },
           ]}
           rows={rows}
-          selected={original}
+          selected={rowId}
           onSelect={(r) => load(r.id)}
         />
       </div>

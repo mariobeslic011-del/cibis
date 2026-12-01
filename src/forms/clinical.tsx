@@ -597,9 +597,9 @@ export function FrmMedicalExamination({ windowId, params }: FormProps) {
         <Btn
           onClick={() =>
             void run(setErrors, async () => {
-              const code = await useWm.getState().openModal("frmSelectMedication");
-              if (!code) return;
-              const atc = db.atc.find((a) => a.code === code);
+              const picked = await useWm.getState().openModal("frmSelectMedication");
+              if (!picked) return;
+              const atc = db.atc.find((a) => a.id === picked) ?? db.atc.find((a) => a.code === picked);
               if (atc) setDrug((d) => ({ ...d, atcCode: atc.code, drugName: atc.name }));
             })
           }

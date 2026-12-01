@@ -5,7 +5,7 @@ import { installEmbeddedMkb, useBis, useDb, useSession } from "@/bis/store";
 import type { FormId } from "@/bis/types";
 import { useWm, type Win } from "@/bis/wm";
 import { FORMS } from "@/forms/registry";
-import { Btn, ErrBox, Field, Txt } from "@/ui/controls";
+import { Btn, ErrBox } from "@/ui/controls";
 import { confirm } from "@/ui/run";
 
 const DEMOS = [
@@ -151,14 +151,52 @@ async function signOut() {
   useBis.getState().logout();
 }
 
-function Crest() {
-  return (
-    <span className="crest" aria-hidden="true">
-      <svg width="22" height="22" viewBox="0 0 16 16">
-        <rect x="6" y="1" width="4" height="14" fill="#000" />
-        <rect x="1" y="6" width="14" height="4" fill="#000" />
+function SmartIcon({ kind }: { kind: string }) {
+  const p = { width: 16, height: 16, viewBox: "0 0 16 16", "aria-hidden": true } as const;
+  if (kind === "frmWaitingRoom") {
+    return (
+      <svg {...p}>
+        <rect x="2" y="2" width="12" height="12" fill="#fff" stroke="#16324a" />
+        <path d="M8 4.2 V8 l2.4 1.6" fill="none" stroke="#16324a" strokeWidth="1.3" />
       </svg>
-    </span>
+    );
+  }
+  if (kind === "frmHospitalizedPatients") {
+    return (
+      <svg {...p}>
+        <rect x="1" y="8" width="14" height="4" fill="#9fd0ea" stroke="#16324a" />
+        <rect x="3" y="5" width="5" height="3" fill="#fff" stroke="#16324a" />
+      </svg>
+    );
+  }
+  if (kind === "frmLaboratoryMain") {
+    return (
+      <svg {...p}>
+        <path d="M6 1.5 h4 V6 l3 7.5 H3 L6 6 Z" fill="#d6f5c8" stroke="#16324a" />
+      </svg>
+    );
+  }
+  if (kind === "frmHelp") {
+    return (
+      <svg {...p}>
+        <circle cx="8" cy="8" r="6" fill="#fff6b0" stroke="#16324a" />
+        <text x="8" y="12" textAnchor="middle" fontSize="10" fontFamily="Tahoma" fill="#16324a">?</text>
+      </svg>
+    );
+  }
+  if (kind === "exit") {
+    return (
+      <svg {...p}>
+        <path d="M2 2 h7 v3 H8 V3.5 H4 v9 H8 V11 h1 v3 H2 Z" fill="#f3c2c2" stroke="#16324a" />
+        <path d="M9 8 h5 M12 5.5 L14.5 8 12 10.5" fill="none" stroke="#16324a" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...p}>
+      <circle cx="8" cy="5" r="2.5" fill="#24577a" />
+      <path d="M3.2 13.5 c.6-3.4 8.8-3.4 9.6 0 Z" fill="#24577a" />
+    </svg>
   );
 }
 
@@ -191,39 +229,52 @@ function Login() {
     }
   }
   return (
-    <div className="login-wrap">
-      <form
-        className="login"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit();
-        }}
-      >
-        <div className="titlebar">
-          <Crest />
-          <span className="caption">CIBIS — Prijava</span>
+    <div className="oas">
+      <div className="oas-top">
+        <b>CIBIS</b>
+        <span>Datoteka</span>
+        <span>Pomoć</span>
+        <span className="oas-top-gap">{db.settings.hospitalName}</span>
+      </div>
+      <div className="oas-canvas">
+        <div className="oas-watermark" aria-hidden="true">
+          <div className="wm1">CIBIS</div>
+          <div className="wm2">Forms</div>
         </div>
-        <div style={{ padding: 10 }}>
-          <div className="idbar">
-            <Crest />
-            <div>
-              <b>{db.settings.systemName}</b>
-              <div>{db.settings.hospitalName}</div>
-              <div>{db.settings.hospitalCity}</div>
+        <form
+          className="oas-dlg"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <div className="oas-dlg-title">
+            <span>Prijava korisnika</span>
+            <span>□ ×</span>
+          </div>
+          <div className="oas-dlg-body">
+            <ErrBox errors={errors} />
+            <div className="frow">
+              <span className="flbl">Korisničko ime</span>
+              <span className="fctl"><input className="inp lite" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" /></span>
+            </div>
+            <div className="frow">
+              <span className="flbl">Lozinka</span>
+              <span className="fctl"><input className="inp lite" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></span>
+            </div>
+            <div className="frow">
+              <span className="flbl">Baza</span>
+              <span className="fctl"><input className="inp lite short" value="CIBIS" disabled /></span>
+            </div>
+            <div className="oas-btns">
+              <Btn primary type="submit" disabled={busy}>Prijava</Btn>
+              <Btn type="button" disabled={busy} onClick={() => { setUsername(""); setPassword(""); setErrors([]); }}>Odustani</Btn>
             </div>
           </div>
-          <ErrBox errors={errors} />
-          <Field label="Korisničko ime">
-            <Txt value={username} onChange={setUsername} />
-          </Field>
-          <Field label="Lozinka">
-            <Txt type="password" value={password} onChange={setPassword} />
-          </Field>
-          <div className="cmdbar" style={{ border: "none", paddingLeft: 0 }}>
-            <Btn primary type="submit" disabled={busy}>Prijava</Btn>
-          </div>
-          <p className="hint">Klik na redak ispunjava probni račun. Lozinke nisu pohranjene kao čitki tekst.</p>
-          <div className="gridwrap demo">
+        </form>
+        <div className="oas-demo">
+          <div className="of-query"><span className="of-qlab">Probni računi</span><span className="of-rec">klik na redak upisuje prijavu</span></div>
+          <div className="gridwrap ofgrid">
             <table className="grid">
               <thead>
                 <tr>
@@ -244,7 +295,7 @@ function Login() {
             </table>
           </div>
         </div>
-      </form>
+      </div>
     </div>
   );
 }
@@ -333,12 +384,8 @@ function Desktop() {
 
   return (
     <div className="app">
-      <div className="titlebar">
-        <Crest />
-        <span className="caption">
-          {db.settings.systemName} — {db.settings.hospitalName}
-          {session ? ` — ${session.displayName}` : ""}
-        </span>
+      <div className="titlebar apptitle">
+        <span className="caption">CIBIS — {db.settings.hospitalName}</span>
       </div>
       <div className="menubar" onPointerDown={(e) => e.stopPropagation()}>
         {menus.map((m) => (
@@ -362,23 +409,26 @@ function Desktop() {
           </div>
         ))}
       </div>
-      <div className="toolbar">
+      <div className="toolbar smartbar">
         {tools
           .filter((t) => t.form === "frmHelp" || allowed(t.perm))
           .map((t) => (
-            <button type="button" className="tb" key={t.form} onClick={() => useWm.getState().open(t.form)}>
-              {t.label}
+            <button type="button" className="tb smart" key={t.form} title={t.label} onClick={() => useWm.getState().open(t.form)}>
+              <SmartIcon kind={t.form} />
+              <span>{t.label}</span>
             </button>
           ))}
+        <span className="smart-sep" />
+        <button type="button" className="tb smart" title="Odjava" onClick={() => void signOut()}>
+          <SmartIcon kind="exit" />
+          <span>Izlaz</span>
+        </button>
       </div>
       <div className="desktop" ref={desk}>
         {wm.windows.length === 0 ? (
-          <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", pointerEvents: "none" }}>
-            <div className="paper" style={{ width: "min(420px, calc(100% - 24px))", minHeight: 0, textAlign: "center" }}>
-              <h2>CIBIS</h2>
-              <div>{db.settings.hospitalName}</div>
-              <p>Odaberite naredbu s izbornika. Podaci ostaju u ovoj radnoj evidenciji.</p>
-            </div>
+          <div className="oas-watermark" aria-hidden="true">
+            <div className="wm1">CIBIS</div>
+            <div className="wm2">Forms</div>
           </div>
         ) : null}
         {wm.windows.map((w) => (
@@ -401,7 +451,9 @@ function Desktop() {
         ))}
       </div>
       <div className="statusbar">
-        <span className="stat msg">{wm.status}</span>
+        <span className="stat msg">{wm.status || "Spremno"}</span>
+        <span className="stat">Način: Normal</span>
+        <span className="stat">Baza: lokalno</span>
         <span className="stat" title={session?.displayName}>{session?.displayName}</span>
         <span className="stat">{role}</span>
         <span className="stat">{clock || " "}</span>
@@ -448,7 +500,7 @@ function ModalView({ id, type, title, params, z }: { id: string; type: FormId; t
         aria-label={title}
         style={pos ? { position: "absolute", left: pos.x, top: pos.y, margin: 0 } : undefined}
       >
-        <div className="titlebar" onPointerDown={drag}>
+        <div className="titlebar wintitle" onPointerDown={drag}>
           <span className="caption">{title}</span>
           <span className="winbtns">
             <button type="button" className="wbtn" aria-label="Zatvori" onClick={() => useWm.getState().closeModal(id, null)}>
@@ -512,7 +564,7 @@ function WindowView({ win, active }: { win: Win; active: boolean }) {
       }
       onPointerDown={() => useWm.getState().focus(win.id)}
     >
-      <div className={active ? "titlebar" : "titlebar off"} onPointerDown={drag} onDoubleClick={() => useWm.getState().toggleMax(win.id)}>
+      <div className={active ? "titlebar wintitle" : "titlebar wintitle off"} onPointerDown={drag} onDoubleClick={() => useWm.getState().toggleMax(win.id)}>
         <span className="caption">{win.title}</span>
         <span className="winbtns">
           <button type="button" className="wbtn" aria-label="Smanji" onPointerDown={(e) => e.stopPropagation()} onClick={() => useWm.getState().minimize(win.id)}>

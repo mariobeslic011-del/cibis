@@ -17,6 +17,7 @@ import {
 import { canAny, type Perm } from "./perms";
 import { buildSeed } from "./seed";
 import { fetchMkbCatalog } from "./mkb-catalog";
+import { fetchAtcCatalog } from "./atc-catalog";
 import type {
   Atc,
   BedStatus,
@@ -217,6 +218,47 @@ function packMkb(list: Mkb[]) {
   return { upserts, deleted };
 }
 
+let atcBase: Map<string, Atc> | null = null;
+
+function atcKey(row: Atc) {
+  return row.id || row.code.toUpperCase();
+}
+
+function applyAtc(db: DB) {
+  if (!atcBase) return;
+  const map = new Map<string, Atc>();
+  for (const [id, row] of atcBase) map.set(id, { ...row });
+  if (db.settings.atcRev === 1) {
+    const deleted = new Set(db.settings.atcDeleted ?? []);
+    for (const id of deleted) map.delete(id);
+    for (const row of db.atc) {
+      const id = atcKey(row);
+      if (!id || deleted.has(id)) continue;
+      map.set(id, { ...row, id, code: row.code.toUpperCase() });
+    }
+  }
+  db.atc = [...map.values()].sort((a, b) => a.code.localeCompare(b.code) || a.name.localeCompare(b.name, "hr"));
+  db.settings.atcRev = 1;
+}
+
+function packAtc(list: Atc[]) {
+  const base = atcBase;
+  if (!base) return { upserts: list.length > 2000 ? [] : list, deleted: [] as string[] };
+  const upserts: Atc[] = [];
+  const seen = new Set<string>();
+  for (const row of list) {
+    const id = atcKey(row);
+    seen.add(id);
+    const b = base.get(id);
+    if (!b || b.code !== row.code || b.name !== row.name || b.group !== row.group || b.form !== row.form) {
+      upserts.push({ ...row, id });
+    }
+  }
+  const deleted: string[] = [];
+  for (const id of base.keys()) if (!seen.has(id)) deleted.push(id);
+  return { upserts, deleted };
+}
+
 export function normalizeDb(db: DB) {
   db.settings.places = db.settings.places ?? [];
   if (!db.settings.systemName || db.settings.systemName.includes("BIS")) {
@@ -358,6 +400,7 @@ export function normalizeDb(db: DB) {
   }
   purgeArchived(db);
   applyMkb(db);
+  applyAtc(db);
   return db;
 }
 
@@ -890,24 +933,28 @@ export const useBis = create<BisState>()(
             const msgs: string[] = [];
             requireText(msgs, input.code, "ATC šifra");
             requireText(msgs, input.name, "Naziv lijeka");
-            const code = input.code.trim().toUpperCase();
-            const original = (input.originalCode || code).toUpperCase();
-            if (db.atc.some((a) => a.code.toUpperCase() === code && a.code.toUpperCase() !== original)) msgs.push("ATC šifra već postoji.");
             if (msgs.length) throw new ValError(msgs);
-            const idx = db.atc.findIndex((a) => a.code.toUpperCase() === original);
-            const row: Atc = { code, name: input.name.trim(), group: input.group.trim() || "Ostalo", form: input.form.trim() };
+            const code = input.code.trim().toUpperCase();
+            const id = (input.id || `U${Date.now()}`).trim();
+            const row: Atc = { id, code, name: input.name.trim(), group: input.group.trim() || code.slice(0, 3) || "Ostalo", form: input.form.trim() };
+            const idx = input.id ? db.atc.findIndex((a) => atcKey(a) === input.id) : -1;
             if (idx >= 0) db.atc[idx] = row;
             else db.atc.push(row);
-            db.atc.sort((a, b) => a.code.localeCompare(b.code));
+            db.atc.sort((a, b) => a.code.localeCompare(b.code) || a.name.localeCompare(b.name, "hr"));
             audit(db, session, idx >= 0 ? "Izmjena" : "Novi zapis", "atc", code, row.name);
           });
         },
 
         deleteAtc: (code) => {
           commit(["codes.write"], (db, session) => {
-            if (db.therapies.some((t) => t.atcCode === code)) throw new Error("Lijek je korišten u terapijama i ne može se obrisati.");
-            db.atc = db.atc.filter((a) => a.code !== code);
-            audit(db, session, "Brisanje", "atc", code, code);
+            const row = db.atc.find((a) => atcKey(a) === code);
+            const atcCode = row?.code ?? code;
+            const left = db.atc.filter((a) => atcKey(a) !== code && a !== row);
+            if (left.every((a) => a.code !== atcCode) && db.therapies.some((t) => t.atcCode === atcCode)) {
+              throw new Error("Lijek je korišten u terapijama i ne može se obrisati.");
+            }
+            db.atc = row ? db.atc.filter((a) => a !== row) : left;
+            audit(db, session, "Brisanje", "atc", atcCode, row?.name || code);
           });
         },
 
@@ -917,12 +964,12 @@ export const useBis = create<BisState>()(
             for (const row of rows) {
               if (!row.code?.trim() || !row.name?.trim()) continue;
               const code = row.code.trim().toUpperCase();
-              const existing = db.atc.find((a) => a.code.toUpperCase() === code);
+              const name = row.name.trim();
+              const existing = db.atc.find((a) => a.code.toUpperCase() === code && a.name.toLowerCase() === name.toLowerCase());
               if (existing) {
-                existing.name = row.name.trim();
                 existing.group = row.group?.trim() || existing.group;
                 existing.form = row.form?.trim() || existing.form;
-              } else db.atc.push({ code, name: row.name.trim(), group: row.group?.trim() || "Ostalo", form: row.form?.trim() || "" });
+              } else db.atc.push({ id: `I${Date.now()}-${n}`, code, name, group: row.group?.trim() || code.slice(0, 3) || "Ostalo", form: row.form?.trim() || "" });
               n++;
             }
             audit(db, session, "Uvoz", "atc", "", `Uvezeno zapisa: ${n}`);
@@ -2224,15 +2271,19 @@ export const useBis = create<BisState>()(
       version: 1,
       partialize: (s) => {
         const packed = packMkb(s.db.mkb);
+        const packedAtc = packAtc(s.db.atc);
         const db = {
           ...s.db,
           mkb: packed.upserts,
+          atc: packedAtc.upserts,
           settings: {
             ...s.db.settings,
             ...(mkbBase ? { mkbRev: 1 as const, mkbDeleted: packed.deleted ?? [] } : {}),
+            ...(atcBase ? { atcRev: 1 as const, atcDeleted: packedAtc.deleted } : {}),
           },
         };
         if (!mkbBase && s.db.mkb.length > 3000) db.mkb = [];
+        if (!atcBase && s.db.atc.length > 2000) db.atc = [];
         return { db } as unknown as BisState;
       },
       merge: (persisted, current) => {
@@ -2252,18 +2303,29 @@ export function useSession() {
   return useBis((s) => s.session);
 }
 
+let catalogsStarted = false;
+
 export function installEmbeddedMkb() {
-  if (mkbBase) return;
-  void fetchMkbCatalog()
-    .then((rows) => {
-      mkbBase = new Map(rows.map((m) => [m.code.toUpperCase(), { code: m.code.toUpperCase(), name: m.name, category: m.category }]));
-      useBis.setState((s) => {
-        const db = structuredClone(s.db);
-        applyMkb(db);
-        return { db };
-      });
-    })
-    .catch(() => {
-      mkbBase = null;
+  if (catalogsStarted) return;
+  catalogsStarted = true;
+  void Promise.allSettled([fetchMkbCatalog(), fetchAtcCatalog()]).then((res) => {
+    const mkb = res[0].status === "fulfilled" ? res[0].value : null;
+    const atc = res[1].status === "fulfilled" ? res[1].value : null;
+    if (!mkb && !atc) {
+      catalogsStarted = false;
+      return;
+    }
+    if (mkb) {
+      mkbBase = new Map(mkb.map((m) => [m.code.toUpperCase(), { code: m.code.toUpperCase(), name: m.name, category: m.category }]));
+    }
+    if (atc) {
+      atcBase = new Map(atc.map((a) => [atcKey(a), { ...a, id: atcKey(a), code: a.code.toUpperCase() }]));
+    }
+    useBis.setState((s) => {
+      const db = structuredClone(s.db);
+      applyMkb(db);
+      applyAtc(db);
+      return { db };
     });
+  });
 }

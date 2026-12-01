@@ -650,3 +650,128 @@ table.grid td {
 }
 
 
+
+/* Oracle Forms 10g — struktura platna */
+.oas, .of-canvas, .form, .form-scroll, .win .body { background: #d9e6f2; }
+.app { background: #c5d7e8; }
+.desktop { background: #c5d7e8; }
+
+.titlebar.apptitle {
+  height: 20px;
+  background: #0e4f6e;
+  color: #fff;
+  font-size: 12px;
+}
+.titlebar.wintitle {
+  height: 18px;
+  background: linear-gradient(#f5fbff, #7eb4d2);
+  color: #08283a;
+  font-size: 12px;
+  font-weight: 600;
+}
+.titlebar.wintitle.off { background: #d5dee6; color: #5c6c78; }
+.win {
+  background: #d9e6f2;
+  border: 1px solid #4e738c;
+  box-shadow: 1px 1px 0 #1c3344;
+}
+.wbtn { width: 14px; height: 13px; font-size: 9px; line-height: 8px; }
+
+.oas { height: 100dvh; display: flex; flex-direction: column; background: #c5d7e8; }
+.oas-top {
+  display: flex; gap: 12px; align-items: center; height: 22px; padding: 0 8px;
+  background: #e6e6e6; border-bottom: 1px solid #808080; font-size: 12px; color: #222;
+}
+.oas-top b { color: #0e4f6e; }
+.oas-top-gap { margin-left: auto; color: #444; }
+.oas-canvas { position: relative; flex: 1; overflow: auto; background: #d4e4f0; }
+.oas-watermark {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; pointer-events: none;
+  text-align: center; color: rgba(255,255,255,.62); line-height: .85; user-select: none;
+}
+.wm1 { font-size: min(18vw, 148px); font-weight: 700; }
+.wm2 { font-size: min(8vw, 68px); font-weight: 600; }
+.oas-dlg {
+  position: relative; z-index: 1; width: min(440px, calc(100% - 20px));
+  margin: 36px auto 10px; background: #d5dbe3; border: 1px solid #5d7386;
+  box-shadow: 2px 2px 0 rgba(0,0,0,.35);
+}
+.oas-dlg-title {
+  display: flex; justify-content: space-between; align-items: center;
+  height: 18px; padding: 0 6px; background: linear-gradient(#3d7a56, #1e4a32);
+  color: #fff; font-size: 12px;
+}
+.oas-dlg-body { padding: 10px 8px 8px; }
+.oas-dlg .flbl { width: 110px; text-align: right; font-size: 12px; }
+.oas-btns { display: flex; gap: 8px; justify-content: flex-end; padding: 8px 4px 2px 120px; }
+.oas-demo { position: relative; z-index: 1; width: min(520px, calc(100% - 20px)); margin: 0 auto 16px; }
+.inp.lite { background: #fff; max-width: 210px; }
+.inp.short { max-width: 88px; }
+
+.smartbar { background: #d4d0c8; border-bottom: 1px solid #808080; gap: 1px; padding: 1px 2px; }
+.tb.smart { min-height: 22px; padding: 1px 6px; font-size: 11px; gap: 4px; }
+.smart-sep { width: 8px; }
+
+.frow { margin: 1px 0; }
+.flbl { width: 128px; text-align: right; font-size: 12px; }
+.fctl .inp, .fctl select.inp { max-width: 260px; width: 100%; }
+.fctl .area { max-width: none; width: 100%; background: #fff; }
+.inp, .listbox {
+  background: #ffff99; min-height: 18px; border-width: 1px;
+  box-shadow: inset 1px 1px 0 #808080; font-size: 12px; padding: 0 3px;
+}
+.area { background: #fff; border-width: 1px; box-shadow: inset 1px 1px 0 #808080; font-size: 12px; }
+.inp:disabled, .area:disabled, .listbox:disabled { background: #e4e4e4; color: #333; }
+.listbox { height: auto; min-height: 88px; background: #fff; }
+.btn, .tb { min-height: 20px; min-width: 0; padding: 1px 8px; font-size: 12px; }
+.cmdbar.of-cmds {
+  background: #d9e6f2; border: 0; border-top: 1px solid #b7c9d8;
+  padding: 4px 6px; justify-content: flex-start;
+}
+fieldset.gb { background: transparent; border: 1px solid #8eabbf; box-shadow: none; margin: 6px 0 2px; }
+fieldset.gb legend { color: #1a3d55; font-size: 12px; }
+.tabs { background: transparent; gap: 8px 12px; padding: 2px 2px 4px; }
+.tab {
+  background: transparent; border: 0; box-shadow: none; color: #8d1d3b;
+  text-decoration: underline; min-height: 0; padding: 0 1px; font-size: 12px; font-weight: 400;
+}
+.tab.on { background: #ffff66; color: #6e1028; text-decoration: none; font-weight: 700; border: 0; top: 0; }
+.tabbody { background: transparent; border: 0; border-top: 1px solid #9bb3c4; padding: 4px 0 0; }
+.of-block { display: flex; flex-direction: column; min-height: 120px; flex: 1; }
+.of-query { display: flex; align-items: center; gap: 6px; min-height: 20px; padding: 1px 2px 2px; }
+.of-qlab { color: #8d1d3b; font-size: 12px; font-weight: 700; }
+.of-rec { margin-left: auto; font-size: 11px; color: #1a3d55; }
+input.qinp { width: 180px; max-width: 46vw; height: 18px; background: #fff; }
+.gridwrap.ofgrid, .of-block .gridwrap { background: #eef5fa; border: 1px solid #7f97a8; box-shadow: none; }
+.gridcss .gh {
+  background: #d9e6f2; color: #1a3d55; font-weight: 600; font-size: 11px;
+  border-right: 1px solid #b7c6d2; border-bottom: 1px solid #7f97a8;
+  box-shadow: none; min-height: 16px; padding: 1px 4px;
+}
+.gridcss .gd { background: #fff8c8; color: #000; font-size: 11px; min-height: 16px; border-color: #d5d8c6; padding: 1px 4px; }
+.gridcss .gd.sel, .gridcss .gd.sel:hover { background: #ffff33; color: #000; font-weight: 700; }
+.gridcss .gd.pad { background: #f7f1d2; pointer-events: none; }
+.gridcss .gd:hover { background: #fff3a0; color: #000; }
+table.grid th { background: #d9e6f2; font-size: 11px; }
+table.grid td { background: #fff8c8; font-size: 11px; }
+table.grid tr:hover td { background: #ffff66; }
+.tree { background: #fff; border-width: 1px; box-shadow: none; }
+.tnode.on { background: #ffff66; color: #000; }
+.errbox { background: #fff8c8; border-width: 1px; box-shadow: none; }
+.modal { background: #d5dbe3; border: 1px solid #5d7386; box-shadow: 2px 2px 0 #223; }
+.modal .titlebar.wintitle { background: linear-gradient(#3d7a56, #1e4a32); color: #fff; }
+.idbar { background: #ffff99; border-width: 1px; box-shadow: none; }
+
+@media (max-width: 800px) {
+  .titlebar.apptitle { height: 28px; }
+  .titlebar.wintitle { height: 26px; font-size: 13px; }
+  .inp, .btn, .tb.smart, .qinp { min-height: 28px; font-size: 14px; }
+  .tab { font-size: 13px; }
+  .flbl { text-align: left; width: auto; }
+  .fctl .inp, .fctl select.inp { max-width: none; }
+  .oas-btns { padding-left: 0; }
+  .wm1 { font-size: 64px; }
+  .gridcss .gd, .gridcss .gh, table.grid td, table.grid th { font-size: 13px; min-height: 22px; }
+  .wbtn { width: 22px; height: 18px; }
+}

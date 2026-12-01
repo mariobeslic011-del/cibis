@@ -138,6 +138,7 @@ export interface Mkb {
 }
 
 export interface Atc {
+  id?: string;
   code: string;
   name: string;
   group: string;
@@ -382,6 +383,8 @@ export interface Settings {
   cibisSlim?: boolean;
   mkbRev?: number;
   mkbDeleted?: string[];
+  atcRev?: number;
+  atcDeleted?: string[];
 }
 
 export interface DB {

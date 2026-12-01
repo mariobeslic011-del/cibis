@@ -440,6 +440,8 @@ export function DataGrid<T extends { id: string }>({
   }, [rows, q, sort, columns]);
 
   const shown = view.length > 200 ? view.slice(0, 200) : view;
+  const recAt = selected ? shown.findIndex((r) => r.id === selected) : -1;
+  const filler = Math.max(0, 8 - shown.length);
   const widths = columns.map((c) => {
     let w = cellPx(`${c.title} ▼`, true);
     const sample = shown.length > 40 ? shown.slice(0, 40) : shown;
@@ -449,10 +451,16 @@ export function DataGrid<T extends { id: string }>({
   const template = widths.map((w) => `${w}px`).join(" ");
 
   return (
-    <div className="stack" style={{ minHeight: 0, flex: 1 }}>
-      <input className="inp" value={q} placeholder="Filtar tablice…" onChange={(e) => setQ(e.target.value)} aria-label="Filtar tablice" />
-      {view.length > shown.length ? <div className="hint">Prikazano {shown.length} od {view.length}. Suzite filtar.</div> : null}
-      <div className="gridwrap" style={{ height: height ?? "auto", flex: 1 }}>
+    <div className="of-block">
+      <div className="of-query">
+        <span className="of-qlab">Upit</span>
+        <input className="inp qinp" value={q} placeholder="uvjet…" onChange={(e) => setQ(e.target.value)} aria-label="Upit po bloku" />
+        <span className="of-rec">
+          {view.length === 0 ? "Nema zapisa" : `Zapis ${recAt >= 0 ? recAt + 1 : 1} / ${view.length}`}
+          {view.length > shown.length ? ` · prikaz ${shown.length}` : ""}
+        </span>
+      </div>
+      <div className="gridwrap ofgrid" style={{ height: height ?? "auto", flex: 1 }}>
         <div className="gridcss" style={{ gridTemplateColumns: template }} role="grid">
           {columns.map((c) => (
             <button
@@ -465,25 +473,22 @@ export function DataGrid<T extends { id: string }>({
               {sort?.key === c.key ? (sort.dir === 1 ? " ▲" : " ▼") : ""}
             </button>
           ))}
-          {view.length === 0 ? (
-            <div className="gd empty" style={{ gridColumn: `1 / span ${columns.length}` }}>
-              Nema zapisa.
-            </div>
-          ) : (
-            shown.map((r) =>
-              columns.map((c, i) => (
-                <div
-                  key={r.id + c.key}
-                  className={selected === r.id ? "gd sel" : "gd"}
-                  role="gridcell"
-                  onClick={() => onSelect?.(r)}
-                  onDoubleClick={() => onOpen?.(r)}
-                  style={i === 0 ? undefined : undefined}
-                >
-                  {c.value(r)}
-                </div>
-              )),
-            )
+          {shown.map((r) =>
+            columns.map((c, i) => (
+              <div
+                key={r.id + c.key}
+                className={selected === r.id ? "gd sel" : "gd"}
+                role="gridcell"
+                onClick={() => onSelect?.(r)}
+                onDoubleClick={() => onOpen?.(r)}
+              >
+                {i === 0 && selected === r.id ? "▸ " : ""}
+                {c.value(r)}
+              </div>
+            )),
+          )}
+          {Array.from({ length: filler }, (_, n) =>
+            columns.map((c) => <div key={`pad${n}${c.key}`} className="gd pad" />),
           )}
         </div>
       </div>
@@ -568,9 +573,9 @@ export function GB({ title, children }: { title: string; children: ReactNode }) 
 
 export function FormShell({ children, commands }: { children: ReactNode; commands?: ReactNode }) {
   return (
-    <div className="form">
+    <div className="form of-canvas">
       <div className="form-scroll">{children}</div>
-      {commands ? <div className="cmdbar">{commands}</div> : null}
+      {commands ? <div className="cmdbar of-cmds">{commands}</div> : null}
     </div>
   );
 }

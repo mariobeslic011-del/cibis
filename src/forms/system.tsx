@@ -402,7 +402,7 @@ export function FrmSelectMedication(props: FormProps) {
     <Choose
       {...props}
       columns={[{ key: "c", title: "ATC" }, { key: "n", title: "Naziv" }, { key: "f", title: "Oblik" }]}
-      rows={db.atc.map((a) => ({ id: a.code, cells: [a.code, a.name, a.form] }))}
+      rows={db.atc.map((a) => ({ id: a.id || a.code, cells: [a.code, a.name, a.form] }))}
     />
   );
 }
