@@ -147,8 +147,8 @@ interface BisState {
   saveDaily: (input: Omit<DailyReportSafe, "id" | "doctorId"> & { id?: string }) => string;
   saveDischarge: (input: Omit<Discharge, "id" | "at" | "doctorId" | "confirmed"> & { id?: string }) => string;
   confirmDischarge: (hospitalizationId: string) => void;
-  linkHospitalReferral: (hospitalizationId: string, refNo: string) => void;
-  linkVisitReferral: (visitId: string, refNo: string) => void;
+  linkHospitalReferral: (hospitalizationId: string, input: string | BroughtReferral) => void;
+  linkVisitReferral: (visitId: string, input: string | BroughtReferral) => void;
   saveTemplate: (input: { id?: string; name: string; category: string; body: string; shared: boolean }) => string;
   deleteTemplate: (id: string) => void;
   exportBackup: () => string;
@@ -157,6 +157,21 @@ interface BisState {
 }
 
 type DailyReportSafe = DB["dailyReports"][number];
+
+export type BroughtReferral = {
+  refNo: string;
+  issuedOn?: string;
+  fromDoctor?: string;
+  fromPlace?: string;
+  diagnosisCode?: string;
+  diagnosisName?: string;
+  reason?: string;
+  note?: string;
+};
+
+function asBrought(input: string | BroughtReferral): BroughtReferral {
+  return typeof input === "string" ? { refNo: input } : input;
+}
 
 function purgeArchived(db: DB) {
   const cut = Date.now() - 60 * 24 * 60 * 60 * 1000;
@@ -417,6 +432,58 @@ function claimReferral(db: DB, refNo: string, patientId: string, kind: "ambulant
   if (r.status === "realizirana" && r.id !== currentId) throw new ValError(["Uputnica je već iskorištena i ne može se ponovno upisati."]);
   r.status = "realizirana";
   return r;
+}
+
+function takeOrCreateReferral(
+  db: DB,
+  session: Session,
+  brought: BroughtReferral,
+  patientId: string,
+  kind: "ambulanta" | "hospitalizacija",
+  dest: { toClinicId?: string; toDepartmentId?: string; toDoctorId?: string; fromClinicId?: string; fromDoctorId?: string },
+  currentId = "",
+) {
+  const refNo = brought.refNo.trim();
+  if (!refNo) throw new ValError(["Upišite REF broj uputnice."]);
+  const q = refNo.toLowerCase();
+  const existing = db.referrals.find((x) => x.id.toLowerCase() === q || (x.refNo || x.id).toLowerCase() === q);
+  if (existing) {
+    const ref = claimReferral(db, refNo, patientId, kind, currentId);
+    if (brought.diagnosisCode) {
+      ref.diagnosisCode = brought.diagnosisCode.trim().toUpperCase();
+      ref.diagnosisName = brought.diagnosisName?.trim() || ref.diagnosisName;
+    }
+    if (brought.reason?.trim()) ref.reason = brought.reason.trim();
+    if (brought.note?.trim()) ref.note = brought.note.trim();
+    const extra = [brought.fromDoctor ? `Uputio: ${brought.fromDoctor.trim()}` : "", brought.fromPlace ? `Ustanova: ${brought.fromPlace.trim()}` : ""].filter(Boolean);
+    if (extra.length) ref.note = [ref.note, ...extra].filter(Boolean).join("\n");
+    return ref;
+  }
+  if (!brought.reason?.trim()) {
+    throw new ValError(["Uputnica s ovim REF-om nije u sustavu. Upišite razlog upućivanja s papirnate uputnice."]);
+  }
+  const id = nextId(db, "RF");
+  const day = brought.issuedOn && /^\d{4}-\d{2}-\d{2}$/.test(brought.issuedOn) ? brought.issuedOn : "";
+  const note = [brought.fromDoctor ? `Uputio: ${brought.fromDoctor.trim()}` : "", brought.fromPlace ? `Ustanova: ${brought.fromPlace.trim()}` : "", brought.note?.trim() || ""].filter(Boolean).join("\n");
+  const ref: Referral = {
+    id,
+    patientId,
+    fromDoctorId: dest.fromDoctorId || session.employeeId,
+    fromClinicId: dest.fromClinicId || "",
+    toDepartmentId: kind === "hospitalizacija" ? dest.toDepartmentId || "" : "",
+    toClinicId: kind === "ambulanta" ? dest.toClinicId || "" : "",
+    toDoctorId: dest.toDoctorId || "",
+    kind,
+    reason: brought.reason.trim(),
+    diagnosisCode: (brought.diagnosisCode || "").trim().toUpperCase(),
+    diagnosisName: brought.diagnosisName?.trim() || "",
+    note,
+    issuedAt: day ? `${day}T08:00:00` : new Date().toISOString(),
+    status: "realizirana",
+    refNo,
+  };
+  db.referrals.unshift(ref);
+  return ref;
 }
 
 function rememberPlace(db: DB, city: string, postal: string) {
@@ -2167,12 +2234,17 @@ export const useBis = create<BisState>()(
           });
         },
 
-        linkHospitalReferral: (hospitalizationId, refNo) => {
+        linkHospitalReferral: (hospitalizationId, input) => {
+          const brought = asBrought(input);
           commit(["hosp.admit", "hosp.doctor", "clinic.work", "patient.write"], (db, session) => {
             const h = db.hospitalizations.find((x) => x.id === hospitalizationId);
             if (!h) throw new Error("Hospitalizacija nije pronađena.");
             if (h.status !== "aktivna") throw new Error("Uputnica se veže samo na aktivnu hospitalizaciju.");
-            const ref = claimReferral(db, refNo, h.patientId, "hospitalizacija");
+            const ref = takeOrCreateReferral(db, session, brought, h.patientId, "hospitalizacija", {
+              toDepartmentId: h.departmentId,
+              toDoctorId: h.doctorId,
+              fromDoctorId: h.doctorId,
+            }, h.referralId || "");
             h.referralId = ref.id;
             h.referralLater = false;
             h.noReferral = false;
@@ -2180,13 +2252,19 @@ export const useBis = create<BisState>()(
           });
         },
 
-        linkVisitReferral: (visitId, refNo) => {
+        linkVisitReferral: (visitId, input) => {
+          const brought = asBrought(input);
           commit(["clinic.work", "patient.write"], (db, session) => {
             const v = db.visits.find((x) => x.id === visitId);
             if (!v) throw new Error("Posjet nije pronađen.");
             if (v.noReferral && !v.referralLater) throw new Error("Posjet je označen kao dolazak bez uputnice.");
             if (v.referralId && !v.referralLater) throw new Error("Uputnica je već upisana za ovaj pregled.");
-            const ref = claimReferral(db, refNo, v.patientId, "ambulanta", v.referralId || "");
+            const ref = takeOrCreateReferral(db, session, brought, v.patientId, "ambulanta", {
+              toClinicId: v.clinicId,
+              toDoctorId: v.doctorId,
+              fromClinicId: v.clinicId,
+              fromDoctorId: v.doctorId,
+            }, v.referralId || "");
             v.referralId = ref.id;
             v.referralLater = false;
             v.noReferral = false;

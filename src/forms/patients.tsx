@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ageOf, allPlaces, empName, fmtDate, fmtDateTime, INSURERS, makeJmbg, patName, rangeFlag } from "@/bis/helpers";
+import { ageOf, allPlaces, empName, fmtDate, fmtDateTime, INSURERS, makeJmbg, patName, rangeFlag, todayISO } from "@/bis/helpers";
 import { patientPrint } from "@/bis/print";
 import { useBis, useDb, useSession } from "@/bis/store";
 import type { FormProps, Patient, Sex } from "@/bis/types";
@@ -296,8 +296,20 @@ export function FrmPatientCard({ windowId, params }: FormProps) {
   const [tab, setTab] = useState("osn");
   const [printOn, setPrintOn] = useState({ dx: true, th: true, hosp: false, lab: false, ref: false, vit: false });
   const [refPick, setRefPick] = useState<string | null>(null);
-  const [refNoIn, setRefNoIn] = useState("");
   const [refErr, setRefErr] = useState<string[]>([]);
+  const [bind, setBind] = useState<null | {
+    source: "visit" | "hosp";
+    sourceId: string;
+    refNo: string;
+    issuedOn: string;
+    fromDoctor: string;
+    fromPlace: string;
+    diagnosisCode: string;
+    diagnosisName: string;
+    reason: string;
+    note: string;
+    found: string;
+  }>(null);
   const role = useSession()?.role;
   const open = useWm.getState().open;
   if (!p) return <FormShell><p>Pacijent nije pronađen.</p></FormShell>;
@@ -549,30 +561,33 @@ export function FrmPatientCard({ windowId, params }: FormProps) {
         {tab === "dok" ? (
           <>
             <ErrBox errors={refErr} />
-            <p>
-              Popis ambulantnih pregleda i hospitalizacija. Ako je uputnica označena da će se donijeti naknadno, red je na vrhu i status je „čeka se uputnica“. Upišite REF na taj postojeći pregled — pacijent se ne upisuje ponovno. Tek tada ga se može otpustiti iz čekaonice.
+            <p className="hint">
+              Pregledi i hospitalizacije. Red „čeka se uputnica” je na vrhu. Uputnica se ne upisuje u ovoj tablici — otvara se zaseban prozor i veže na taj isti pregled.
             </p>
-            <div className="cmdbar" style={{ border: "none", flexWrap: "wrap" }}>
-              <Field label="REF uputnice">
-                <span className="num">
-                  <Txt value={refNoIn} onChange={setRefNoIn} disabled={!canLink || !pickedUsed?.pending} />
-                  <Btn
-                    primary
-                    disabled={!canLink || !pickedUsed?.pending || !refNoIn.trim()}
-                    onClick={() =>
-                      void run(setRefErr, async () => {
-                        if (!pickedUsed?.pending) return;
-                        if (pickedUsed.source === "visit") useBis.getState().linkVisitReferral(pickedUsed.sourceId, refNoIn);
-                        else useBis.getState().linkHospitalReferral(pickedUsed.sourceId, refNoIn);
-                        setRefNoIn("");
-                        await saved("Uputnica je vezana uz postojeći pregled. Sada se pacijent može otpustiti iz čekaonice.");
-                      })
-                    }
-                  >
-                    Upiši REF
-                  </Btn>
-                </span>
-              </Field>
+            <div className="cmdbar" style={{ border: "none" }}>
+              <Btn
+                primary
+                disabled={!canLink || !pickedUsed?.pending}
+                onClick={() => {
+                  if (!pickedUsed?.pending) return;
+                  setRefErr([]);
+                  setBind({
+                    source: pickedUsed.source,
+                    sourceId: pickedUsed.sourceId,
+                    refNo: "",
+                    issuedOn: todayISO(),
+                    fromDoctor: "",
+                    fromPlace: "",
+                    diagnosisCode: "",
+                    diagnosisName: "",
+                    reason: "",
+                    note: "",
+                    found: "",
+                  });
+                }}
+              >
+                Upiši uputnicu…
+              </Btn>
             </div>
             <DataGrid
               columns={[
@@ -587,6 +602,24 @@ export function FrmPatientCard({ windowId, params }: FormProps) {
               selected={refPick ?? pickedUsed?.id ?? null}
               onSelect={(r) => setRefPick(r.id)}
               onOpen={(r) => {
+                if (r.pending && canLink) {
+                  setRefPick(r.id);
+                  setRefErr([]);
+                  setBind({
+                    source: r.source,
+                    sourceId: r.sourceId,
+                    refNo: "",
+                    issuedOn: todayISO(),
+                    fromDoctor: "",
+                    fromPlace: "",
+                    diagnosisCode: "",
+                    diagnosisName: "",
+                    reason: "",
+                    note: "",
+                    found: "",
+                  });
+                  return;
+                }
                 if (r.source === "visit") {
                   const v = db.visits.find((x) => x.id === r.sourceId);
                   if (v?.examinationId) open("frmMedicalReport", { examinationId: v.examinationId });
@@ -596,6 +629,101 @@ export function FrmPatientCard({ windowId, params }: FormProps) {
           </>
         ) : null}
       </div>
+      {bind ? (
+        <div className="bind-back">
+          <div className="bind-win" role="dialog" aria-label="Naknadno donesena uputnica">
+            <div className="titlebar wintitle">
+              <span className="caption">Naknadno donesena uputnica</span>
+              <button type="button" className="wbtn" aria-label="Zatvori" onClick={() => setBind(null)}>×</button>
+            </div>
+            <div className="bodypad">
+              <ErrBox errors={refErr} />
+              <Field label="Pacijent"><Txt value={`${p.lastName} ${p.firstName}`} readOnly /></Field>
+              <Field label="Veže se na"><Txt value={`${pickedUsed?.vrsta ?? ""} · ${pickedUsed?.datum ?? ""} · ${pickedUsed?.mjesto ?? ""}`} readOnly /></Field>
+              <Field label="REF broj">
+                <span className="num">
+                  <Txt value={bind.refNo} onChange={(v) => setBind({ ...bind, refNo: v, found: "" })} />
+                  <Btn
+                    onClick={() => {
+                      const q = bind.refNo.trim().toLowerCase();
+                      const hit = db.referrals.find((x) => x.id.toLowerCase() === q || (x.refNo || "").toLowerCase() === q);
+                      if (!hit) {
+                        setBind({ ...bind, found: "Nema je u sustavu. Upišite podatke s papirnate uputnice." });
+                        return;
+                      }
+                      if (hit.patientId !== id) {
+                        setBind({ ...bind, found: "REF postoji, ali nije za ovog pacijenta." });
+                        return;
+                      }
+                      setBind({
+                        ...bind,
+                        found: `Pronađena u sustavu (${hit.status}). Podaci su popunjeni.`,
+                        issuedOn: hit.issuedAt.slice(0, 10),
+                        fromDoctor: empName(db, hit.fromDoctorId),
+                        fromPlace: db.clinics.find((c) => c.id === hit.fromClinicId)?.name || bind.fromPlace,
+                        diagnosisCode: hit.diagnosisCode,
+                        diagnosisName: hit.diagnosisName,
+                        reason: hit.reason,
+                        note: hit.note,
+                      });
+                    }}
+                  >
+                    Provjeri REF
+                  </Btn>
+                </span>
+              </Field>
+              {bind.found ? <p className="hint">{bind.found}</p> : null}
+              <Field label="Datum uputnice"><Txt type="date" value={bind.issuedOn} onChange={(v) => setBind({ ...bind, issuedOn: v })} /></Field>
+              <Field label="Uputio (liječnik)"><Txt value={bind.fromDoctor} onChange={(v) => setBind({ ...bind, fromDoctor: v })} /></Field>
+              <Field label="Ustanova"><Txt value={bind.fromPlace} onChange={(v) => setBind({ ...bind, fromPlace: v })} /></Field>
+              <Field label="Dijagnoza na uputnici">
+                <span className="num">
+                  <Txt value={bind.diagnosisCode ? `${bind.diagnosisCode} ${bind.diagnosisName}` : ""} readOnly />
+                  <Btn
+                    onClick={() =>
+                      void useWm.getState().openModal("frmSelectDiagnosis").then((code) => {
+                        if (!code) return;
+                        const m = useBis.getState().db.mkb.find((x) => x.code === code);
+                        if (m) setBind((cur) => (cur ? { ...cur, diagnosisCode: m.code, diagnosisName: m.name } : cur));
+                      })
+                    }
+                  >
+                    MKB
+                  </Btn>
+                </span>
+              </Field>
+              <Field label="Razlog upućivanja"><Area value={bind.reason} onChange={(v) => setBind({ ...bind, reason: v })} rows={3} /></Field>
+              <Field label="Napomena"><Area value={bind.note} onChange={(v) => setBind({ ...bind, note: v })} rows={2} /></Field>
+              <div className="cmdbar" style={{ border: "none" }}>
+                <Btn
+                  primary
+                  onClick={() =>
+                    void run(setRefErr, async () => {
+                      const payload = {
+                        refNo: bind.refNo,
+                        issuedOn: bind.issuedOn,
+                        fromDoctor: bind.fromDoctor,
+                        fromPlace: bind.fromPlace,
+                        diagnosisCode: bind.diagnosisCode,
+                        diagnosisName: bind.diagnosisName,
+                        reason: bind.reason,
+                        note: bind.note,
+                      };
+                      if (bind.source === "visit") useBis.getState().linkVisitReferral(bind.sourceId, payload);
+                      else useBis.getState().linkHospitalReferral(bind.sourceId, payload);
+                      setBind(null);
+                      await saved("Uputnica je vezana uz postojeći pregled. Sada se pacijent može otpustiti iz čekaonice.");
+                    })
+                  }
+                >
+                  Veži uputnicu
+                </Btn>
+                <Btn onClick={() => setBind(null)}>Odustani</Btn>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </FormShell>
   );
 }

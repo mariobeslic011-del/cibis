@@ -151,55 +151,6 @@ async function signOut() {
   useBis.getState().logout();
 }
 
-function SmartIcon({ kind }: { kind: string }) {
-  const p = { width: 16, height: 16, viewBox: "0 0 16 16", "aria-hidden": true } as const;
-  if (kind === "frmWaitingRoom") {
-    return (
-      <svg {...p}>
-        <rect x="2" y="2" width="12" height="12" fill="#fff" stroke="#16324a" />
-        <path d="M8 4.2 V8 l2.4 1.6" fill="none" stroke="#16324a" strokeWidth="1.3" />
-      </svg>
-    );
-  }
-  if (kind === "frmHospitalizedPatients") {
-    return (
-      <svg {...p}>
-        <rect x="1" y="8" width="14" height="4" fill="#9fd0ea" stroke="#16324a" />
-        <rect x="3" y="5" width="5" height="3" fill="#fff" stroke="#16324a" />
-      </svg>
-    );
-  }
-  if (kind === "frmLaboratoryMain") {
-    return (
-      <svg {...p}>
-        <path d="M6 1.5 h4 V6 l3 7.5 H3 L6 6 Z" fill="#d6f5c8" stroke="#16324a" />
-      </svg>
-    );
-  }
-  if (kind === "frmHelp") {
-    return (
-      <svg {...p}>
-        <circle cx="8" cy="8" r="6" fill="#fff6b0" stroke="#16324a" />
-        <text x="8" y="12" textAnchor="middle" fontSize="10" fontFamily="Tahoma" fill="#16324a">?</text>
-      </svg>
-    );
-  }
-  if (kind === "exit") {
-    return (
-      <svg {...p}>
-        <path d="M2 2 h7 v3 H8 V3.5 H4 v9 H8 V11 h1 v3 H2 Z" fill="#f3c2c2" stroke="#16324a" />
-        <path d="M9 8 h5 M12 5.5 L14.5 8 12 10.5" fill="none" stroke="#16324a" />
-      </svg>
-    );
-  }
-  return (
-    <svg {...p}>
-      <circle cx="8" cy="5" r="2.5" fill="#24577a" />
-      <path d="M3.2 13.5 c.6-3.4 8.8-3.4 9.6 0 Z" fill="#24577a" />
-    </svg>
-  );
-}
-
 export function BisApp() {
   const session = useSession();
   useEffect(() => {
@@ -409,20 +360,15 @@ function Desktop() {
           </div>
         ))}
       </div>
-      <div className="toolbar smartbar">
+      <div className="toolbar">
         {tools
           .filter((t) => t.form === "frmHelp" || allowed(t.perm))
           .map((t) => (
-            <button type="button" className="tb smart" key={t.form} title={t.label} onClick={() => useWm.getState().open(t.form)}>
-              <SmartIcon kind={t.form} />
-              <span>{t.label}</span>
+            <button type="button" className="tb" key={t.form} onClick={() => useWm.getState().open(t.form)}>
+              {t.label}
             </button>
           ))}
-        <span className="smart-sep" />
-        <button type="button" className="tb smart" title="Odjava" onClick={() => void signOut()}>
-          <SmartIcon kind="exit" />
-          <span>Izlaz</span>
-        </button>
+        <button type="button" className="tb" onClick={() => void signOut()}>Izlaz</button>
       </div>
       <div className="desktop" ref={desk}>
         {wm.windows.length === 0 ? (
